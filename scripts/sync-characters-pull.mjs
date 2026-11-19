@@ -28,7 +28,11 @@ const isDryRun = process.argv.includes('--dry-run');
 
 console.log('📥 [SegadoresDnD] Iniciando volcado no destructivo (Supabase -> Obsidian Markdown)...\n');
 
-const charactersDir = resolve(process.cwd(), 'content/wiki/Personajes_Jugadores');
+const candidateCharDirs = [
+  resolve(process.cwd(), 'content/wiki/Personajes y Compañía/Personajes_Jugadores'),
+  resolve(process.cwd(), 'content/wiki/Personajes_Jugadores')
+];
+const charactersDir = candidateCharDirs.find(d => existsSync(d)) || candidateCharDirs[0];
 
 if (!existsSync(charactersDir)) {
   console.error(`❌ No se encontró el directorio de personajes en: ${charactersDir}`);

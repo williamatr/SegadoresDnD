@@ -1,5 +1,84 @@
-import type { MulticlassEntry } from '../types/character.ts';
+import type { MulticlassEntry, AbilityScores, AbilityKey } from '../types/character.ts';
 import type { SpellSlotPool } from '../types/spells.ts';
+
+/**
+ * Prerrequisitos de características mínimas (13+) para adoptar o subir de nivel en Multiclase.
+ * Fuente Oficial Canónica: PHB 2024 pág. 43 / SRD 5.2.1 pág. 27 / Reglas_de_Multiclase.md
+ */
+export interface MulticlassPrerequisite {
+  abilities: AbilityKey[];
+  mode: 'all' | 'any';
+  description: string;
+}
+
+export const MULTICLASS_PREREQUISITES: Record<string, MulticlassPrerequisite> = {
+  artifice: { abilities: ['int'], mode: 'all', description: 'Inteligencia 13' },
+  barbaro: { abilities: ['str'], mode: 'all', description: 'Fuerza 13' },
+  bardo: { abilities: ['cha'], mode: 'all', description: 'Carisma 13' },
+  brujo: { abilities: ['cha'], mode: 'all', description: 'Carisma 13' },
+  clerigo: { abilities: ['wis'], mode: 'all', description: 'Sabiduría 13' },
+  druida: { abilities: ['wis'], mode: 'all', description: 'Sabiduría 13' },
+  explorador: { abilities: ['dex', 'wis'], mode: 'all', description: 'Destreza 13 y Sabiduría 13' },
+  guerrero: { abilities: ['str', 'dex'], mode: 'any', description: 'Fuerza 13 o Destreza 13' },
+  hechicero: { abilities: ['cha'], mode: 'all', description: 'Carisma 13' },
+  mago: { abilities: ['int'], mode: 'all', description: 'Inteligencia 13' },
+  monje: { abilities: ['dex', 'wis'], mode: 'all', description: 'Destreza 13 y Sabiduría 13' },
+  paladin: { abilities: ['str', 'cha'], mode: 'all', description: 'Fuerza 13 y Carisma 13' },
+  picaro: { abilities: ['dex'], mode: 'all', description: 'Destreza 13' }
+};
+
+export interface MulticlassPrerequisiteCheckResult {
+  meetsPrerequisites: boolean;
+  missingRequirements: string[];
+}
+
+/**
+ * Valida si un conjunto de puntuaciones de características cumple con los requisitos oficiales
+ * de D&D 5e / 5.5e para multiclase (mínimo 13 en las clases actuales y en la clase objetivo).
+ */
+export function checkMulticlassPrerequisites(
+  scores: AbilityScores,
+  currentClasses: string[],
+  targetClass: string
+): MulticlassPrerequisiteCheckResult {
+  const missingRequirements: string[] = [];
+
+  const checkClassReq = (clsName: string, label: string) => {
+    const norm = normalizeText(clsName);
+    const key = Object.keys(MULTICLASS_PREREQUISITES).find(k => norm.includes(k) || k.includes(norm));
+    if (!key) return; // Si la clase no está en el mapa, no bloquea
+
+    const req = MULTICLASS_PREREQUISITES[key];
+    if (req.mode === 'all') {
+      const failed = req.abilities.some(ab => (scores[ab] ?? 0) < 13);
+      if (failed) {
+        missingRequirements.push(`${label} (${clsName}): Requiere ${req.description}`);
+      }
+    } else if (req.mode === 'any') {
+      const satisfied = req.abilities.some(ab => (scores[ab] ?? 0) >= 13);
+      if (!satisfied) {
+        missingRequirements.push(`${label} (${clsName}): Requiere ${req.description}`);
+      }
+    }
+  };
+
+  // 1. Debe cumplir los requisitos de sus clases actuales
+  for (const curr of currentClasses) {
+    checkClassReq(curr, 'Clase actual');
+  }
+
+  // 2. Debe cumplir los requisitos de la nueva clase
+  const targetNorm = normalizeText(targetClass);
+  const isAlreadyInClass = currentClasses.some(c => normalizeText(c).includes(targetNorm) || targetNorm.includes(normalizeText(c)));
+  if (!isAlreadyInClass) {
+    checkClassReq(targetClass, 'Nueva clase multiclase');
+  }
+
+  return {
+    meetsPrerequisites: missingRequirements.length === 0,
+    missingRequirements
+  };
+}
 
 /**
  * Umbrales de Puntos de Experiencia acumulados por nivel (1 al 20) en D&D 5e / 5.5e.

@@ -404,6 +404,14 @@ export default function DemoPage() {
                   inventory: (c.inventory || []).map(it => it.slug === slug ? { ...it, equipped: !it.equipped } : it)
                 }))
               }
+              onUpdateWeaponTacticalState={(slug, nextState) =>
+                updateCurrentHero(c => ({
+                  ...c,
+                  inventory: (c.inventory || []).map(it =>
+                    it.slug === slug ? { ...it, tacticalState: nextState } : it
+                  )
+                }))
+              }
               onTogglePreparedSpell={spellName =>
                 updateCurrentHero(c => {
                   const current = c.prepared_spells || [];
@@ -412,6 +420,23 @@ export default function DemoPage() {
                     prepared_spells: current.includes(spellName)
                       ? current.filter(s => s !== spellName)
                       : [...current, spellName]
+                  };
+                })
+              }
+              onLearnSpell={spellName =>
+                updateCurrentHero(c => {
+                  const current = c.known_spells || [];
+                  if (current.includes(spellName)) return c;
+                  return { ...c, known_spells: [...current, spellName] };
+                })
+              }
+              onForgetSpell={spellName =>
+                updateCurrentHero(c => {
+                  const lower = spellName.toLowerCase();
+                  return {
+                    ...c,
+                    known_spells: (c.known_spells || []).filter(s => s.toLowerCase() !== lower),
+                    prepared_spells: (c.prepared_spells || []).filter(s => s.toLowerCase() !== lower)
                   };
                 })
               }

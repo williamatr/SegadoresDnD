@@ -1,5 +1,18 @@
-import type { AbilityScores, ArmorMetadata, Character, WeaponMetadata } from '../types/character.ts';
-import { calculateAbilityModifier, formatModifier } from './abilities.ts';
+import type {
+  AbilityScores,
+  ArmorMetadata,
+  Character,
+  FightingStyleId,
+  InventoryItem,
+  WeaponExtraDamageComponent,
+  WeaponMetadata,
+  WeaponOnHitEffectSpec,
+  WeaponSetBonusSpec,
+  WeaponTacticalState
+} from '../types/character.ts';
+import { calculateAbilityModifier, formatModifier, getEffectiveAbilityScore } from './abilities.ts';
+import { enrichWeaponMetadataWithBase } from '../data/base-weapons.ts';
+import { resolveWeaponProficiency, type WeaponProficiencyResolution } from './proficiencies.ts';
 
 export interface ArmorCalculationInput {
   abilityScores: AbilityScores;
@@ -127,6 +140,15 @@ export interface WeaponAttackInput {
   isProficient?: boolean;
   isOffHandBonusAttack?: boolean;
   hasTwoWeaponFightingStyle?: boolean;
+  fightingStyles?: FightingStyleId[];
+  isDualWielding?: boolean;
+  hasShieldEquipped?: boolean;
+  grip?: 'one_handed' | 'two_handed';
+  abilityChoice?: 'str' | 'dex';
+  magicActive?: boolean;
+  requiresAttunement?: boolean;
+  isAttuned?: boolean;
+  activeConditionalIds?: string[];
   rogueLevel?: number;
   exhaustionLevel?: number;
   flatAttackBonus?: number;
@@ -136,29 +158,50 @@ export interface WeaponAttackInput {
 export interface WeaponAttackResult {
   abilityUsed: 'FUE' | 'DES';
   abilityMod: number;
+  strMod: number;
+  dexMod: number;
+  gripUsed: 'one_handed' | 'two_handed';
+  baseDiceUsed: string;
   attackBonus: number;
+  damageModifier: number;
   attackRollFormula: string;
   baseDamageFormula: string;
   fullDamageFormula: string;
+  activeExtraDamage: WeaponExtraDamageComponent[];
+  activeOnHitEffects: WeaponOnHitEffectSpec[];
+  activeSetBonus?: WeaponSetBonusSpec;
+  isAttunementBlocked: boolean;
+  isMagicActive: boolean;
   sneakAttackEligible: boolean;
   sneakAttackDice: string | null;
+  warnings: string[];
 }
 
 /**
  * Calcula bonificador de ataque y fórmula de daño de un arma.
- * Soporta propiedad Sutil/Precisión (Finesse) eligiendo automáticamente entre FUE y DES,
- * y valida elegibilidad de Ataque Furtivo (Sneak Attack) incluso al usar FUE con un arma Sutil.
+ * Soporta propiedad Sutil/Precisión (Finesse) con selección manual o automática entre FUE y DES,
+ * propiedad Versátil (1M vs 2M), activación mágica por palabra de mando, sintonización estricta
+ * y elegibilidad de Ataque Furtivo (Sneak Attack) incluso al usar FUE con un arma Sutil.
  */
 export function calculateWeaponAttack(input: WeaponAttackInput): WeaponAttackResult {
   const strMod = calculateAbilityModifier(input.abilityScores.str);
   const dexMod = calculateAbilityModifier(input.abilityScores.dex);
   const isProficient = input.isProficient ?? true;
+  const isAttunementBlocked = Boolean(input.requiresAttunement && input.isAttuned === false);
+  const styles = input.fightingStyles ?? [];
+  const warnings: string[] = [];
 
   let abilityUsed: 'FUE' | 'DES' = 'FUE';
   let abilityMod = strMod;
 
   if (input.weapon.finesse) {
-    if (dexMod > strMod) {
+    if (input.abilityChoice === 'dex') {
+      abilityUsed = 'DES';
+      abilityMod = dexMod;
+    } else if (input.abilityChoice === 'str') {
+      abilityUsed = 'FUE';
+      abilityMod = strMod;
+    } else if (dexMod > strMod) {
       abilityUsed = 'DES';
       abilityMod = dexMod;
     } else {
@@ -170,18 +213,51 @@ export function calculateWeaponAttack(input: WeaponAttackInput): WeaponAttackRes
     abilityMod = dexMod;
   }
 
-  const magicBonus = input.weapon.magicalBonus ?? 0;
+  // Empuñadura Versátil / Dos manos
+  const gripUsed: 'one_handed' | 'two_handed' = input.weapon.twoHanded
+    ? 'two_handed'
+    : input.grip === 'two_handed' && input.weapon.versatileDice
+      ? 'two_handed'
+      : 'one_handed';
+
+  if (gripUsed === 'two_handed' && input.hasShieldEquipped) {
+    warnings.push('Llevas un escudo equipado: empuñar a dos manos requiere soltar o guardar el escudo.');
+  }
+
+  const baseDiceUsed =
+    gripUsed === 'two_handed' && input.weapon.versatileDice
+      ? input.weapon.versatileDice
+      : input.weapon.damageDice;
+
+  const effectiveMagicBonus = isAttunementBlocked ? 0 : (input.weapon.magicalBonus ?? 0);
   const exhaustionPenalty = Math.max(0, Math.min(6, input.exhaustionLevel ?? 0)) * 2;
   const prof = isProficient ? input.proficiencyBonus : 0;
-  const extraAtk = input.flatAttackBonus ?? 0;
+  const archeryAttackBonus = styles.includes('archery') && input.weapon.ranged ? 2 : 0;
+  const extraAtk = (input.flatAttackBonus ?? 0) + archeryAttackBonus;
 
-  const attackBonus = abilityMod + prof + magicBonus + extraAtk - exhaustionPenalty;
+  const attackBonus = abilityMod + prof + effectiveMagicBonus + extraAtk - exhaustionPenalty;
   const attackRollFormula = `1d20 ${formatModifier(attackBonus)}`;
 
   // En ataque adicional con segunda mano, solo se suma el modificador positivo si tiene el Estilo de Combate con Dos Armas
+  const hasTwfStyle = Boolean(input.hasTwoWeaponFightingStyle || styles.includes('two_weapon_fighting'));
   const applyPositiveAbilityToDamage =
-    !input.isOffHandBonusAttack || Boolean(input.hasTwoWeaponFightingStyle) || abilityMod < 0;
-  const effectiveDamageMod = (applyPositiveAbilityToDamage ? abilityMod : 0) + magicBonus + (input.flatDamageBonus ?? 0);
+    !input.isOffHandBonusAttack || hasTwfStyle || abilityMod < 0;
+
+  // Estilo Duelo: +2 al daño cuerpo a cuerpo con 1 arma en 1 mano y sin otra arma empuñada
+  const duelingDamageBonus =
+    styles.includes('dueling') &&
+    !input.weapon.ranged &&
+    gripUsed === 'one_handed' &&
+    !input.isDualWielding &&
+    !input.isOffHandBonusAttack
+      ? 2
+      : 0;
+
+  const effectiveDamageMod =
+    (applyPositiveAbilityToDamage ? abilityMod : 0) +
+    effectiveMagicBonus +
+    duelingDamageBonus +
+    (input.flatDamageBonus ?? 0);
 
   const modStr =
     effectiveDamageMod > 0
@@ -190,9 +266,36 @@ export function calculateWeaponAttack(input: WeaponAttackInput): WeaponAttackRes
         ? ` - ${Math.abs(effectiveDamageMod)}`
         : '';
 
-  const baseDamageFormula = `${input.weapon.damageDice}${modStr} ${input.weapon.damageType}`;
-  const extraParts = (input.weapon.extraDamage ?? []).map(e => `${e.dice} ${e.type}`);
+  const baseDamageFormula = `${baseDiceUsed}${modStr} ${input.weapon.damageType}`;
+
+  const hasActivation = Boolean(input.weapon.activation);
+  const isMagicActive = Boolean(!isAttunementBlocked && hasActivation && input.magicActive);
+
+  const activeExtraDamage: WeaponExtraDamageComponent[] = [];
+  if (!isAttunementBlocked) {
+    if (input.weapon.extraDamage && input.weapon.extraDamage.length > 0) {
+      activeExtraDamage.push(...input.weapon.extraDamage);
+    }
+    if (isMagicActive && input.weapon.activation?.extraDamage) {
+      activeExtraDamage.push(...input.weapon.activation.extraDamage);
+    }
+    if (input.weapon.conditionalDamage && input.activeConditionalIds?.length) {
+      for (const cond of input.weapon.conditionalDamage) {
+        if (input.activeConditionalIds.includes(cond.id)) {
+          activeExtraDamage.push({ dice: cond.dice, type: cond.type });
+        }
+      }
+    }
+  }
+
+  const extraParts = activeExtraDamage.map(e => `${e.dice} ${e.type}`);
   const fullDamageFormula = [baseDamageFormula, ...extraParts].join(' + ');
+
+  const activeOnHitEffects: WeaponOnHitEffectSpec[] = !isAttunementBlocked
+    ? (input.weapon.onHitEffects ?? []).filter(eff => !eff.requiresActivation || isMagicActive)
+    : [];
+
+  const activeSetBonus = !isAttunementBlocked ? input.weapon.setBonus : undefined;
 
   // Regla PHB 2024 / SRD 5.2.1: Ataque Furtivo requiere arma Sutil (Finesse) o a distancia
   const sneakAttackEligible = Boolean(input.weapon.finesse || input.weapon.ranged);
@@ -203,12 +306,131 @@ export function calculateWeaponAttack(input: WeaponAttackInput): WeaponAttackRes
   return {
     abilityUsed,
     abilityMod,
+    strMod,
+    dexMod,
+    gripUsed,
+    baseDiceUsed,
     attackBonus,
+    damageModifier: effectiveDamageMod,
     attackRollFormula,
     baseDamageFormula,
     fullDamageFormula,
+    activeExtraDamage,
+    activeOnHitEffects,
+    activeSetBonus,
+    isAttunementBlocked,
+    isMagicActive,
     sneakAttackEligible,
-    sneakAttackDice
+    sneakAttackDice,
+    warnings
+  };
+}
+
+export interface CharacterWeaponEvaluation {
+  item: InventoryItem;
+  weapon: WeaponMetadata;
+  proficiency: WeaponProficiencyResolution;
+  tacticalState: WeaponTacticalState;
+  attack: WeaponAttackResult;
+}
+
+function normalizeRuleText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+/**
+ * Resuelve la evaluación táctica completa de un arma equipada en la ficha del personaje:
+ * competencia por clase/multiclase, fuerza/destreza efectiva, sintonización estricta,
+ * empuñadura versátil, activación mágica y estilos de combate.
+ */
+export function resolveCharacterWeaponAttack(
+  character: Character,
+  item: InventoryItem,
+  tacticalOverride?: WeaponTacticalState & { isOffHandBonusAttack?: boolean }
+): CharacterWeaponEvaluation {
+  const enrichedWeapon = enrichWeaponMetadataWithBase(item.weapon, item.name) ?? {
+    damageDice: '1d6',
+    damageType: 'cortante'
+  };
+
+  const proficiency = resolveWeaponProficiency(character, { ...item, weapon: enrichedWeapon });
+
+  const effectiveStr = getEffectiveAbilityScore(character, 'str');
+  const effectiveScores: AbilityScores = {
+    ...character.ability_scores,
+    str: effectiveStr
+  };
+
+  const state: WeaponTacticalState = {
+    grip: tacticalOverride?.grip ?? item.tacticalState?.grip ?? (enrichedWeapon.twoHanded ? 'two_handed' : 'one_handed'),
+    abilityChoice: tacticalOverride?.abilityChoice ?? item.tacticalState?.abilityChoice,
+    magicActive: tacticalOverride?.magicActive ?? item.tacticalState?.magicActive ?? false,
+    activeConditionalIds:
+      tacticalOverride?.activeConditionalIds ?? item.tacticalState?.activeConditionalIds ?? []
+  };
+
+  const hasShieldEquipped = (character.inventory || []).some(
+    it =>
+      it.equipped &&
+      (it.category === 'shield' ||
+        it.armor?.armorType === 'shield' ||
+        (it.category !== 'magic_item' &&
+          it.category !== 'gear' &&
+          normalizeRuleText(it.name).startsWith('escudo')))
+  );
+
+  const rogueEntry = (character.multiclass || []).find(m =>
+    normalizeRuleText(m.class).includes('picaro') || normalizeRuleText(m.class).includes('rogue')
+  );
+  const rogueLevel =
+    rogueEntry?.level ??
+    (normalizeRuleText(character.character_class).includes('picaro') ? character.level : 0);
+
+  const notesNorm = normalizeRuleText(`${character.player_notes || ''} ${character.character_class || ''}`);
+  const fightingStyles: FightingStyleId[] = [...(character.fighting_styles ?? [])];
+  if (
+    !fightingStyles.includes('two_weapon_fighting') &&
+    (notesNorm.includes('combate con dos armas') || notesNorm.includes('two-weapon fighting'))
+  ) {
+    fightingStyles.push('two_weapon_fighting');
+  }
+  if (!fightingStyles.includes('archery') && notesNorm.includes('arqueria')) {
+    fightingStyles.push('archery');
+  }
+
+  const equippedMeleeCount = (character.inventory || []).filter(
+    it => it.equipped && (it.category === 'weapon' || it.weapon !== undefined) && !it.weapon?.ranged
+  ).length;
+
+  const attack = calculateWeaponAttack({
+    abilityScores: effectiveScores,
+    proficiencyBonus: character.proficiency_bonus || 2,
+    weapon: enrichedWeapon,
+    isProficient: proficiency.isProficient,
+    isOffHandBonusAttack: tacticalOverride?.isOffHandBonusAttack,
+    fightingStyles,
+    isDualWielding: equippedMeleeCount >= 2 && !hasShieldEquipped,
+    hasShieldEquipped,
+    grip: state.grip,
+    abilityChoice: state.abilityChoice,
+    magicActive: state.magicActive,
+    requiresAttunement: item.requires_attunement,
+    isAttuned: item.attuned,
+    activeConditionalIds: state.activeConditionalIds,
+    rogueLevel,
+    exhaustionLevel: character.exhaustion || 0
+  });
+
+  return {
+    item,
+    weapon: enrichedWeapon,
+    proficiency,
+    tacticalState: state,
+    attack
   };
 }
 
@@ -292,4 +514,56 @@ export function applyLongRest(character: Character): Character {
     death_saves: { successes: 0, failures: 0 },
     exhaustion: Math.max(0, (character.exhaustion ?? 0) - 1)
   };
+}
+
+/**
+ * Determina si una criatura se encuentra en el estado "Maltrecho" (Bloodied).
+ * Regla oficial D&D 5.5e (PHB 2024 / SRD 5.2.1 pág. 18 / Dano_Resistencias_Vulnerabilidades_y_Criticos.md):
+ * PG Actuales <= floor(PG Máximos / 2).
+ */
+export function isBloodied(currentHp: number, maxHp: number): boolean {
+  if (maxHp <= 0) return false;
+  return currentHp <= Math.floor(maxHp / 2);
+}
+
+/**
+ * Determina si un personaje sufre Muerte Instantánea por Daño Masivo.
+ * Regla oficial D&D 5.5e / SRD 5.2.1 pág. 18 / Descansos_Curacion_Muerte_y_Agotamiento.md:
+ * Si el daño sobrante (overflowDamage) tras reducir los PG a 0 es igual o mayor a los PG Máximos.
+ */
+export function isInstantDeath(overflowDamage: number, maxHp: number): boolean {
+  if (maxHp <= 0) return false;
+  return overflowDamage >= maxHp;
+}
+
+export interface DamageMitigationOptions {
+  isImmune?: boolean;
+  hasResistance?: boolean;
+  hasVulnerability?: boolean;
+}
+
+/**
+ * Aplica el Orden Oficial Estricto de Daño (D&D 5.5e / SRD 5.2.1 pág. 19 / Dano_Resistencias_Vulnerabilidades_y_Criticos.md):
+ * Paso 1: Inmunidad -> anula el daño a 0.
+ * Paso 2: Resistencia -> divide el daño entre 2 (redondeando hacia abajo).
+ * Paso 3: Vulnerabilidad -> multiplica el daño por 2.
+ */
+export function calculateDamageWithResistances(
+  baseDamage: number,
+  options: DamageMitigationOptions = {}
+): number {
+  if (baseDamage <= 0) return 0;
+  if (options.isImmune) return 0;
+
+  let damage = baseDamage;
+
+  if (options.hasResistance) {
+    damage = Math.floor(damage / 2);
+  }
+
+  if (options.hasVulnerability) {
+    damage = damage * 2;
+  }
+
+  return Math.max(0, damage);
 }

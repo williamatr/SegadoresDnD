@@ -279,7 +279,14 @@ export const CANONICAL_CLASS_FEATURES: Record<string, ClassFeatureItem[]> = {
       className: 'Paladín',
       prerequisites: 'Fuerza 13 y Carisma 13 para multiclase',
       resourceCost: 'Reserva de PG = 5 x Nivel de Paladín (recupera en Descanso Largo)',
-      description: 'Tu toque bendito puede sanar heridas. Posees una reserva de puntos de golpe curativos. Puedes gastar 5 puntos de tu reserva para curar una enfermedad o neutralizar un veneno.'
+      description: 'Tu toque bendito puede sanar heridas. En 5.5e se usa como Acción Adicional: curas PG de tu reserva o gastas 5 puntos para neutralizar el estado Envenenado.'
+    },
+    {
+      id: 'pal-weapon-mastery',
+      name: 'Dominio de Armas (Weapon Mastery)',
+      level: 1,
+      className: 'Paladín',
+      description: 'Puedes desatar las propiedades tácticas de maestría de dos tipos de armas a tu elección tras cada descanso largo.'
     },
     {
       id: 'pal-divine-sense',
@@ -294,8 +301,8 @@ export const CANONICAL_CLASS_FEATURES: Record<string, ClassFeatureItem[]> = {
       name: 'Castigo Divino (Divine Smite)',
       level: 2,
       className: 'Paladín',
-      resourceCost: 'Espacios de conjuro',
-      description: 'Al impactar a una criatura con un ataque de arma cuerpo a cuerpo, puedes gastar una ranura de conjuro para infligir 2d8 de daño radiante extra (más 1d8 por cada nivel de ranura superior al 1º, +1d8 adicional contra muertos vivientes e infernales).'
+      resourceCost: 'Acción Adicional tras impactar (espacio de conjuro o 1 uso gratis al día)',
+      description: 'En 5.5e es un conjuro preparado de nivel 1. Se lanza como Acción Adicional inmediatamente tras impactar con arma o golpe desarmado, infligiendo 2d8 radiante (+1d8 por nivel superior). Puedes lanzarlo 1 vez al día de forma gratuita.'
     },
     {
       id: 'pal-aura-of-protection',
@@ -505,13 +512,212 @@ export const CANONICAL_CLASS_FEATURES: Record<string, ClassFeatureItem[]> = {
       className: 'Bardo',
       description: 'Eliges dos de tus habilidades con las que seas competente; tu bonificador de competencia se duplica para cualquier prueba que hagas con ellas.'
     }
+  ],
+
+  // ==========================================
+  // CLÉRIGO (CLERIC)
+  // ==========================================
+  clerigo: [
+    {
+      id: 'clr-divine-order',
+      name: 'Orden Divino (Divine Order)',
+      level: 1,
+      className: 'Clérigo',
+      prerequisites: 'Sabiduría 13 para multiclase',
+      description: 'Eliges Protector (armaduras pesadas y armas marciales) o Taumaturgo (truco adicional y SAB a pruebas de Arcanos/Religión).'
+    },
+    {
+      id: 'clr-spellcasting',
+      name: 'Lanzamiento de Conjuros Divinos',
+      level: 1,
+      className: 'Clérigo',
+      description: 'Preparas conjuros de la lista completa de clérigo utilizando Sabiduría tras cada descanso largo.'
+    },
+    {
+      id: 'clr-channel-divinity',
+      name: 'Canalizar Divinidad (Expulsar y Chispa Divina)',
+      level: 2,
+      className: 'Clérigo',
+      resourceCost: '2 usos por descanso (escala a 3 y 4)',
+      description: 'Canalizas energía sagrada para Expulsar Muertos Vivientes o activar Chispa Divina (curar o dañar 1d8+SAB radiante/necrótico a 30 pies).'
+    },
+    {
+      id: 'clr-blessed-strikes',
+      name: 'Golpes Bendecidos (Blessed Strikes)',
+      level: 7,
+      className: 'Clérigo',
+      description: 'Elige entre Golpe Divino (1d8 radiante/necrótico extra en armas) o Lanzamiento Potenciado (suma Sabiduría al daño de trucos).'
+    },
+    {
+      id: 'clr-divine-intervention',
+      name: 'Intervención Divina Garantizada (5.5e)',
+      level: 10,
+      className: 'Clérigo',
+      resourceCost: '1 uso por Descanso Largo',
+      description: 'En 5.5e ya no tiras d100: como acción mágica eliges cualquier conjuro de clérigo de nivel 5 o menor sin componentes ni gastar espacios, con éxito garantizado.'
+    }
+  ],
+
+  // ==========================================
+  // HECHICERO (SORCERER)
+  // ==========================================
+  hechicero: [
+    {
+      id: 'sor-innate-sorcery',
+      name: 'Hechicería Innata (Innate Sorcery)',
+      level: 1,
+      className: 'Hechicero',
+      prerequisites: 'Carisma 13 para multiclase',
+      resourceCost: '2 usos por Descanso Largo (Acción Adicional, 1 min)',
+      description: 'Desatas tu poder mágico interior: ventaja en todas las tiradas de ataque de conjuros de hechicero y +1 a tu CD de salvación.'
+    },
+    {
+      id: 'sor-font-of-magic',
+      name: 'Fuente de Magia y Metamagia',
+      level: 2,
+      className: 'Hechicero',
+      resourceCost: 'Puntos de Hechicería = Nivel de clase',
+      description: 'Posees Puntos de Hechicería para alterar conjuros con Metamagia (Acelerar, Cuidadoso, Sutil, Transmutado, etc.) o convertirlos en espacios de conjuro.'
+    },
+    {
+      id: 'sor-sorcery-incarnate',
+      name: 'Hechicería Encarnada',
+      level: 7,
+      className: 'Hechicero',
+      description: 'Puedes activar Hechicería Innata gastando 2 Puntos de Hechicería y puedes aplicar hasta 2 opciones de Metamagia simultáneas a un mismo conjuro.'
+    },
+    {
+      id: 'sor-arcane-apotheosis',
+      name: 'Apoteosis Arcana',
+      level: 20,
+      className: 'Hechicero',
+      description: 'Durante Hechicería Innata puedes usar una opción de Metamagia en cada turno sin gastar ningún Punto de Hechicería.'
+    }
+  ],
+
+  // ==========================================
+  // BRUJO (WARLOCK)
+  // ==========================================
+  brujo: [
+    {
+      id: 'wlk-pact-magic',
+      name: 'Magia del Pacto',
+      level: 1,
+      className: 'Brujo',
+      prerequisites: 'Carisma 13 para multiclase',
+      resourceCost: 'Ranuras que recargan en Descanso Corto',
+      description: 'Lanzas conjuros conocidos que siempre se ejecutan a su máxima potencia disponible y se recargan por completo tras un Descanso Corto o Largo.'
+    },
+    {
+      id: 'wlk-invocations',
+      name: 'Invocaciones Sobrenaturales',
+      level: 1,
+      className: 'Brujo',
+      description: 'Dones arcanos concedidos por tu patrón que otorgan magia a voluntad, modificaciones a Descarga Sobrenatural o ventajas tácticas permanentes.'
+    },
+    {
+      id: 'wlk-magical-cunning',
+      name: 'Astucia Mágica (Magical Cunning)',
+      level: 2,
+      className: 'Brujo',
+      resourceCost: '1 uso por Descanso Largo (ritual de 1 min)',
+      description: 'En 1 minuto de concentración comulgas con tu patrón para recuperar la mitad de tus ranuras de magia del pacto gastadas.'
+    },
+    {
+      id: 'wlk-mystic-arcanum',
+      name: 'Arcano Místico',
+      level: 11,
+      className: 'Brujo',
+      description: 'Obtienes un conjuro de nivel 6 (y luego 7, 8, 9 en niveles superiores) para lanzarlo una vez por Descanso Largo sin gastar espacios.'
+    }
+  ],
+
+  // ==========================================
+  // BÁRBARO (BARBARIAN)
+  // ==========================================
+  barbaro: [
+    {
+      id: 'brb-rage',
+      name: 'Furia (Rage)',
+      level: 1,
+      className: 'Bárbaro',
+      prerequisites: 'Fuerza 13 para multiclase',
+      resourceCost: 'Usos diarios según nivel (Acción Adicional)',
+      description: 'Entras en furia bélica: ventaja en pruebas y salvaciones de Fuerza, bonificador de daño (+2 a +4) y resistencia a daño contundente, perforante y cortante.'
+    },
+    {
+      id: 'brb-unarmored-defense',
+      name: 'Defensa sin Armadura (Bárbaro)',
+      level: 1,
+      className: 'Bárbaro',
+      gearRestrictions: 'Sin armadura (admite escudo)',
+      description: 'Mientras no vistas armadura, tu CA es igual a 10 + Modificador de Destreza + Modificador de Constitución.'
+    },
+    {
+      id: 'brb-reckless-attack',
+      name: 'Ataque Temerario',
+      level: 2,
+      className: 'Bárbaro',
+      description: 'Ganas ventaja en tus ataques cuerpo a cuerpo con Fuerza en tu turno; a cambio, los ataques contra ti tienen ventaja hasta tu siguiente turno.'
+    },
+    {
+      id: 'brb-primal-champion',
+      name: 'Campeón Primordial',
+      level: 20,
+      className: 'Bárbaro',
+      description: 'Tus puntuaciones de Fuerza y Constitución aumentan en +4 (máximo 25) y tus usos de Furia son ilimitados.'
+    }
+  ],
+
+  // ==========================================
+  // EXPLORADOR (RANGER)
+  // ==========================================
+  explorador: [
+    {
+      id: 'rng-spellcasting',
+      name: 'Lanzamiento de Conjuros (Explorador)',
+      level: 1,
+      className: 'Explorador',
+      prerequisites: 'Destreza 13 y Sabiduría 13 para multiclase',
+      description: 'Preparas conjuros de la lista de explorador desde nivel 1 utilizando Sabiduría.'
+    },
+    {
+      id: 'rng-hunters-mark',
+      name: 'Marca del Cazador Gratuita',
+      level: 1,
+      className: 'Explorador',
+      resourceCost: '2 a 6 usos gratuitos por Descanso Largo',
+      description: 'Puedes lanzar Marca del Cazador sin gastar espacios de conjuro un número de veces al día que escala con tu nivel de explorador.'
+    },
+    {
+      id: 'rng-weapon-mastery',
+      name: 'Dominio de Armas',
+      level: 1,
+      className: 'Explorador',
+      description: 'Puedes usar propiedades tácticas de maestría de dos armas a tu elección tras cada descanso largo.'
+    }
   ]
 };
 
 export function getClassFeatures(className: string): ClassFeatureItem[] {
-  const norm = (className || '').toLowerCase().trim();
+  const norm = (className || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+  if (norm.includes('artif')) {
+    return CANONICAL_CLASS_FEATURES.artificiero || [];
+  }
+
   for (const [key, features] of Object.entries(CANONICAL_CLASS_FEATURES)) {
-    if (norm.includes(key) || key.includes(norm)) {
+    const normKey = key
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+
+    if (norm.includes(normKey) || normKey.includes(norm)) {
       return features;
     }
   }

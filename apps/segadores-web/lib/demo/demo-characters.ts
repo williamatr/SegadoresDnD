@@ -122,7 +122,14 @@ export const PUBLIC_DEMO_FULL_CHARACTERS: Record<string, Character> = {
         equipped: true,
         requires_attunement: false,
         attuned: false,
-        weapon: { damageDice: '1d8', damageType: 'cortante', versatileDice: '1d10' }
+        weapon: {
+          weaponCategory: 'martial',
+          weaponType: 'espada-larga',
+          damageDice: '1d8',
+          damageType: 'cortante',
+          versatileDice: '1d10',
+          masteryProperty: 'topple'
+        }
       },
       {
         slug: 'cota-de-malla',
@@ -214,7 +221,14 @@ export const PUBLIC_DEMO_FULL_CHARACTERS: Record<string, Character> = {
         equipped: true,
         requires_attunement: false,
         attuned: false,
-        weapon: { damageDice: '1d6', damageType: 'contundente', versatileDice: '1d8' }
+        weapon: {
+          weaponCategory: 'simple',
+          weaponType: 'baston',
+          damageDice: '1d6',
+          damageType: 'contundente',
+          versatileDice: '1d8',
+          masteryProperty: 'topple'
+        }
       },
       {
         slug: 'libro-de-conjuros',
@@ -295,7 +309,13 @@ export const PUBLIC_DEMO_FULL_CHARACTERS: Record<string, Character> = {
         equipped: true,
         requires_attunement: false,
         attuned: false,
-        weapon: { damageDice: '1d6', damageType: 'contundente' }
+        weapon: {
+          weaponCategory: 'simple',
+          weaponType: 'maza',
+          damageDice: '1d6',
+          damageType: 'contundente',
+          masteryProperty: 'sap'
+        }
       },
       {
         slug: 'cota-de-malla',

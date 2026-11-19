@@ -1,69 +1,79 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Swords,
   Shield,
   Zap,
   Sparkles,
-  Flame,
   AlertOctagon,
-  Clock,
   Dices,
-  RefreshCw,
   Wine,
   ShieldAlert,
-  CheckCircle2,
   Lock,
-  ChevronRight
+  Moon,
+  Sun,
+  Backpack
 } from 'lucide-react';
 import type { BaseViewProps } from '../types.ts';
+import { InfoPopover } from '../components/InfoPopover.ts';
+import { InlineRollBadge } from '../components/InlineRollBadge.ts';
+import { AttackCard, EquippedWeaponCard } from '../components/WeaponAttackCard.ts';
+import { useRollManager } from '../context/RollContext.ts';
+import { RollBoundary } from '../context/RollProvider.ts';
+import {
+  buildSpellRollSpec,
+  buildTabletopSpellResult,
+  createRollId,
+  executeDigitalSpellRoll
+} from '../utils/rollUtils.ts';
 import {
   calculateAbilityModifier,
   formatModifier,
-  calculateSpellSaveDC,
-  calculateSpellAttackBonus,
   calculateGrappleOrShoveDC,
-  calculateConcentrationDC,
   isSpellCantrip,
   getCanonicalSpellBySlugOrName,
+  getSpellPreparationRules,
   getEffectiveAbilityScore,
   getTacticalActions,
+  getCombatResourcesOverview,
+  isConsumableItem,
   type InventoryItem,
-  type CanonicalSpellData
+  type CanonicalSpellData,
+  type CombatResourcesOverview,
+  type WeaponTacticalState,
+  rollDiceGroup,
+  MAX_DICE_PER_ROLL
 } from '@segadores/dnd-core';
 
-export function CombatConsoleView({
+const FREE_DICE_SOURCE_ID = 'combat:free-dice';
+
+export function CombatConsoleView(props: BaseViewProps) {
+  return (
+    <RollBoundary scopeKey={props.character.slug}>
+      <CombatConsoleContent {...props} />
+    </RollBoundary>
+  );
+}
+
+function CombatConsoleContent({
   character,
   readOnly = false,
   evaluatedState,
   onUpdateSpellSlot,
-  onToggleConcentration
+  onUpdateResource,
+  onToggleConcentration,
+  onConsumeItem,
+  onUpdateItemCharges,
+  onUpdateWeaponTacticalState
 }: BaseViewProps) {
-  const [rolledAction, setRolledAction] = useState<{
-    title: string;
-    d20: number;
-    modifier: number;
-    total: number;
-    damageDice?: string;
-    damageResult?: number;
-    details?: string;
-    isPhysical?: boolean;
-    isCrit?: boolean;
-    isFumble?: boolean;
-  } | null>(null);
-
-  const rolledActionRef = React.useRef<HTMLDivElement>(null);
+  const { openTabletopRoll, publishRollResult } = useRollManager();
   const [castFeedback, setCastFeedback] = useState<Record<string, string>>({});
+  const [localWeaponStates, setLocalWeaponStates] = useState<Record<string, WeaponTacticalState>>({});
 
-  // Estado para tirada física de arma o ataque desarmado en mesa
-  const [activePhysicalWeapon, setActivePhysicalWeapon] = useState<string | null>(null);
-  const [physicalD20, setPhysicalD20] = useState<number>(10);
-  const [physicalDamage, setPhysicalDamage] = useState<string>('');
-
-  // Estado para tirador táctico libre (bufos, salvaciones, dados libres de mesa)
+  // Estado para tirador táctico libre superior (bufos, salvaciones, dados libres de mesa)
   const [tacticalDieType, setTacticalDieType] = useState<number>(20);
   const [tacticalModifier, setTacticalModifier] = useState<number>(0);
   const [tacticalDescription, setTacticalDescription] = useState<string>('');
-  const [showTacticalPhysicalEntry, setShowTacticalPhysicalEntry] = useState<boolean>(false);
+  const [tacticalDiceCount, setTacticalDiceCount] = useState<number>(1);
 
   const pb = character.proficiency_bonus || 3;
   const exhaustion = character.exhaustion || 0;
@@ -82,7 +92,7 @@ export function CombatConsoleView({
     (character.character_class || '').toLowerCase(),
     ...(character.multiclass || []).map(m => `${m.class} ${m.subclass || ''}`.toLowerCase())
   ].join(' ');
-  const isMonk = classesNorm.includes('monje');
+  const isMonk = classesNorm.includes('monje') || classesNorm.includes('monk');
 
   // Disponibilidad de acciones evaluada
   const availability = evaluatedState?.availability;
@@ -98,12 +108,55 @@ export function CombatConsoleView({
   const equippedWeapons = (character.inventory || []).filter(
     i => (i.category === 'weapon' || i.weapon !== undefined) && i.equipped
   );
+  const equippedMeleeWeapons = equippedWeapons.filter(w => !w.weapon?.ranged);
 
-  // Clasificación de conjuros preparados y trucos conocidos para la Economía de Acciones
+  // Objetos consumibles y con cargas en el inventario real del personaje
+  const consumableItems = (character.inventory || []).filter(isConsumableItem);
+  const chargedItems = (character.inventory || []).filter(
+    i => typeof i.maxCharges === 'number' && i.maxCharges > 0
+  );
+
+  // Motor de Recursos de Combate y Espacios Mágicos (D&D 5.5e)
+  const combatResources: CombatResourcesOverview = getCombatResourcesOverview(character);
+
+  // Estado del modal de confirmación para uso de objetos en combate (anti-missclick)
+  const [confirmItemModal, setConfirmItemModal] = useState<{
+    type: 'consume' | 'charge';
+    item: InventoryItem;
+    actionLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
+
+  // Clasificación de conjuros preparados, siempre preparados y trucos conocidos para la Economía de Acciones
+  const prepRules = useMemo(() => getSpellPreparationRules(character), [character]);
   const rawPrepared = character.prepared_spells || [];
   const known = character.known_spells || [];
   const cantripNames = known.filter(isSpellCantrip);
-  const activeSpellNames = Array.from(new Set([...rawPrepared, ...cantripNames]));
+
+  const activeSpellNames = useMemo(() => {
+    const names = new Set<string>();
+    // 1. Conjuros preparados explícitos
+    for (const p of rawPrepared) {
+      names.add(p);
+    }
+    // 2. Trucos conocidos (siempre listos a voluntad)
+    for (const c of cantripNames) {
+      names.add(c);
+    }
+    // 3. Conjuros siempre preparados de subclase (dominio, círculo, juramento, especialista)
+    for (const ap of prepRules.alwaysPreparedSpells) {
+      names.add(ap);
+    }
+    // 4. Conjuros conocidos de lanzadores de repertorio fijo (Bardo, Brujo, Hechicero, Explorador, etc.)
+    for (const cs of prepRules.classes) {
+      if (cs.model === 'fixed') {
+        for (const k of cs.currentKnownSpells) {
+          names.add(k);
+        }
+      }
+    }
+    return Array.from(names);
+  }, [rawPrepared, cantripNames, prepRules]);
 
   const actionSpells: CanonicalSpellData[] = [];
   const bonusActionSpells: CanonicalSpellData[] = [];
@@ -139,213 +192,233 @@ export function CombatConsoleView({
     }
   }
 
-  // Espacios de conjuro
-  const spellSlots = character.spell_slots || {};
+  const hasDisadvantage = Boolean(evaluatedState?.disadvantages && evaluatedState.disadvantages.length > 0);
+  const hasInspiration = Boolean(character.inspiration);
 
-  // Tirada de ataque digital
-  const handleRollAttack = (weaponName: string, attackBonus: number, damageFormula?: string) => {
-    const d20 = Math.floor(Math.random() * 20) + 1;
-    const mod = attackBonus - (exhaustion * 2);
-    const total = d20 + mod;
+  const getWeaponTacticalState = (wpn: InventoryItem): WeaponTacticalState => {
+    const key = wpn.slug || wpn.name;
+    const local = localWeaponStates[key];
+    return {
+      grip: local?.grip ?? wpn.tacticalState?.grip,
+      abilityChoice: local?.abilityChoice ?? wpn.tacticalState?.abilityChoice,
+      magicActive: local?.magicActive ?? wpn.tacticalState?.magicActive,
+      activeConditionalIds: local?.activeConditionalIds ?? wpn.tacticalState?.activeConditionalIds
+    };
+  };
 
-    let damageTotal: number | undefined = undefined;
-    if (damageFormula) {
-      // Simular dado básico ej: 1d8+5 -> random(1,8)+5
-      const match = damageFormula.match(/(\d+)d(\d+)(?:\+(\d+))?/);
-      if (match) {
-        const count = parseInt(match[1], 10);
-        const sides = parseInt(match[2], 10);
-        const bonus = match[3] ? parseInt(match[3], 10) : 0;
-        let sum = bonus;
-        for (let i = 0; i < count; i++) {
-          sum += Math.floor(Math.random() * sides) + 1;
-        }
-        damageTotal = sum;
-      }
+  const handleWeaponTacticalPatch = (wpn: InventoryItem, patch: Partial<WeaponTacticalState>) => {
+    if (readOnly) return;
+    const key = wpn.slug || wpn.name;
+    const next: WeaponTacticalState = {
+      ...getWeaponTacticalState(wpn),
+      ...patch
+    };
+    setLocalWeaponStates(prev => ({ ...prev, [key]: next }));
+    onUpdateWeaponTacticalState?.(wpn.slug, next);
+  };
+
+  // Tirador táctico libre: grupo de dados digitales (ej. 3d6 + mod). Solo visual, no se persiste.
+  const handleRollTacticalDigital = () => {
+    const group = rollDiceGroup(tacticalDiceCount, tacticalDieType, tacticalModifier);
+    const diceLabel = `${group.count}d${group.sides}`;
+    const isSingleD20 = group.count === 1 && group.sides === 20;
+    const natural = group.rolls[0];
+
+    publishRollResult({
+      id: createRollId('free'),
+      sourceId: FREE_DICE_SOURCE_ID,
+      title: tacticalDescription.trim() || `Tirada ${diceLabel}`,
+      subtitle: `${diceLabel}${group.modifier !== 0 ? ` ${formatModifier(group.modifier)}` : ''}`,
+      mode: 'digital',
+      category: 'dice_group',
+      timestamp: Date.now(),
+      d20: isSingleD20 ? natural : undefined,
+      diceRolls: group.rolls,
+      diceFormula: diceLabel,
+      modifier: group.modifier,
+      total: group.total,
+      isCrit: isSingleD20 && natural === 20,
+      isFumble: isSingleD20 && natural === 1,
+      details:
+        isSingleD20 && natural === 20
+          ? '¡Crítico 20 Natural!'
+          : isSingleD20 && natural === 1
+            ? '¡Pifia 1 Natural!'
+            : undefined
+    });
+  };
+
+  // Auxiliar de verificación y consumo de ranura para conjuros
+  const resolveSlotAvailability = (sp: CanonicalSpellData) => {
+    const isCantrip = sp.level === 0;
+    const rawSlots = character.spell_slots || {};
+    const standardPool = sp.level > 0 ? (rawSlots[String(sp.level)] || rawSlots[sp.level]) : undefined;
+    const pactPool = rawSlots['pact'];
+    const hasStandardSlot = Boolean(standardPool && standardPool.used < standardPool.total);
+    const hasPactSlot = Boolean(
+      pactPool &&
+      pactPool.used < pactPool.total &&
+      combatResources.pactMagic &&
+      combatResources.pactMagic.slotLevel >= sp.level
+    );
+    const remaining = standardPool
+      ? Math.max(0, standardPool.total - standardPool.used)
+      : hasPactSlot && pactPool
+        ? Math.max(0, pactPool.total - pactPool.used)
+        : 0;
+    const total = standardPool
+      ? standardPool.total
+      : hasPactSlot && pactPool
+        ? pactPool.total
+        : 0;
+
+    return { isCantrip, standardPool, pactPool, hasStandardSlot, hasPactSlot, remaining, total };
+  };
+
+  const showTransientSpellWarning = (slug: string, message: string) => {
+    setCastFeedback(prev => ({ ...prev, [slug]: message }));
+    setTimeout(() => {
+      setCastFeedback(prev => {
+        const next = { ...prev };
+        delete next[slug];
+        return next;
+      });
+    }, 3000);
+  };
+
+  const consumeSlotAndDescribe = (sp: CanonicalSpellData, isRitual: boolean): string | null => {
+    const { isCantrip, standardPool, pactPool, hasStandardSlot, hasPactSlot } =
+      resolveSlotAvailability(sp);
+
+    if (isRitual) return 'Ritual (0 ranuras)';
+    if (isCantrip) return 'Truco a voluntad';
+
+    if (!hasStandardSlot && !hasPactSlot) {
+      showTransientSpellWarning(sp.slug, `⚠️ Sin espacios de Nv. ${sp.level}`);
+      return null;
     }
 
-    setRolledAction({
-      title: weaponName,
-      d20,
-      modifier: mod,
-      total,
-      damageDice: damageFormula,
-      damageResult: damageTotal,
-      isPhysical: false,
-      isCrit: d20 === 20,
-      isFumble: d20 === 1,
-      details: d20 === 20 ? '¡Impacto Crítico Natural Digital!' : d20 === 1 ? '¡Pifia Natural Digital!' : undefined
-    });
+    if (hasStandardSlot && standardPool) {
+      onUpdateSpellSlot?.(String(sp.level), standardPool.used + 1);
+      return `Ranura Nv.${sp.level} (${standardPool.used + 1}/${standardPool.total})`;
+    }
+
+    if (hasPactSlot && pactPool) {
+      onUpdateSpellSlot?.('pact', pactPool.used + 1);
+      onUpdateResource?.('pact_magic', pactPool.used + 1);
+      return `Ranura de Pacto Nv.${combatResources.pactMagic?.slotLevel || sp.level} (${pactPool.used + 1}/${pactPool.total})`;
+    }
+
+    return null;
   };
 
-  // Registro de tirada física en mesa
-  const handleRegisterPhysicalAttack = (
-    weaponName: string,
-    attackBonus: number,
-    damageFormula: string,
-    d20Val: number,
-    damageVal: string
-  ) => {
-    const mod = attackBonus - (exhaustion * 2);
-    const total = d20Val + mod;
-    const parsedDamage = damageVal.trim() !== '' ? parseInt(damageVal, 10) : undefined;
-    const isCrit = d20Val === 20;
-    const isFumble = d20Val === 1;
-
-    setRolledAction({
-      title: weaponName,
-      d20: d20Val,
-      modifier: mod,
-      total,
-      damageDice: damageFormula,
-      damageResult: parsedDamage,
-      isPhysical: true,
-      isCrit,
-      isFumble,
-      details: isCrit
-        ? '¡Impacto Crítico Natural! (Duplica dados de daño en tu mesa)'
-        : isFumble
-          ? '¡Pifia / Fallo Crítico Natural!'
-          : undefined
-    });
-    setActivePhysicalWeapon(null);
-  };
-
-  // Tiradas tácticas libres (Digital)
-  const handleRollTacticalDigital = () => {
-    const roll = Math.floor(Math.random() * tacticalDieType) + 1;
-    const total = roll + tacticalModifier;
-    setRolledAction({
-      title: tacticalDescription.trim() || `Tirada 1d${tacticalDieType}`,
-      d20: roll,
-      modifier: tacticalModifier,
-      total,
-      isPhysical: false,
-      isCrit: tacticalDieType === 20 && roll === 20,
-      isFumble: tacticalDieType === 20 && roll === 1,
-      details: tacticalDieType === 20 && roll === 20 ? '¡Crítico 20!' : tacticalDieType === 20 && roll === 1 ? '¡Pifia 1!' : undefined
-    });
-  };
-
-  // Registro de tirada táctica libre en mesa (Físico)
-  const handleRegisterTacticalPhysical = (rollVal: number) => {
-    const total = rollVal + tacticalModifier;
-    setRolledAction({
-      title: tacticalDescription.trim() || `Tirada 1d${tacticalDieType} en Mesa`,
-      d20: rollVal,
-      modifier: tacticalModifier,
-      total,
-      isPhysical: true,
-      isCrit: tacticalDieType === 20 && rollVal === 20,
-      isFumble: tacticalDieType === 20 && rollVal === 1,
-      details: tacticalDieType === 20 && rollVal === 20 ? '¡Crítico 20 en la mesa!' : tacticalDieType === 20 && rollVal === 1 ? '¡Pifia 1 en la mesa!' : undefined
-    });
-    setShowTacticalPhysicalEntry(false);
-  };
-
-  // Lanzamiento de conjuro interactivo (Digital, En Mesa, Ritual) con deducción de ranuras
+  // Lanzamiento de conjuro interactivo (Digital, En Mesa, Ritual) con deducción segura de ranuras
   const handleCastSpell = (
     sp: CanonicalSpellData,
     mode: 'digital' | 'table' | 'ritual'
   ) => {
     const isRitual = mode === 'ritual';
-    const isCantrip = sp.level === 0;
-    const pool = sp.level > 0 ? (spellSlots[String(sp.level)] || spellSlots[sp.level]) : undefined;
+    const slotCheck = resolveSlotAvailability(sp);
 
-    if (!isRitual && !isCantrip) {
-      if (!pool || pool.used >= pool.total) {
-        setCastFeedback(prev => ({ ...prev, [sp.slug]: `⚠️ Sin espacios de Nv. ${sp.level}` }));
-        setTimeout(() => {
-          setCastFeedback(prev => {
-            const next = { ...prev };
-            delete next[sp.slug];
-            return next;
-          });
-        }, 3000);
-        return;
-      }
-      // Deducir automáticamente ranura de conjuro
-      onUpdateSpellSlot?.(String(sp.level), pool.used + 1);
+    if (!isRitual && !slotCheck.isCantrip && !slotCheck.hasStandardSlot && !slotCheck.hasPactSlot) {
+      showTransientSpellWarning(sp.slug, `⚠️ Sin espacios de Nv. ${sp.level}`);
+      return;
     }
 
-    // Feedback visual en la tarjeta
-    const feedbackText = isRitual
-      ? '📖 ¡Lanzado como Ritual!'
-      : isCantrip
-        ? '✨ ¡Truco Lanzado!'
-        : `✨ ¡Lanzado! (Ranura Nv.${sp.level} ${pool ? `${pool.used + 1}/${pool.total}` : ''})`;
-
-    setCastFeedback(prev => ({ ...prev, [sp.slug]: feedbackText }));
-    setTimeout(() => {
-      setCastFeedback(prev => {
-        const next = { ...prev };
-        delete next[sp.slug];
-        return next;
-      });
-    }, 3000);
-
-    // Tirada digital vs mesa
     if (mode === 'table') {
-      setRolledAction({
-        title: `Conjuro en Mesa: ${sp.name}`,
-        d20: 20,
-        modifier: 0,
-        total: 20,
-        details: isRitual
-          ? `Lanzado en la mesa como Ritual (10 min). Alcance: ${sp.range}. ${sp.effectSummary}`
-          : isCantrip
-            ? `Truco lanzado en la mesa. Alcance: ${sp.range}. ${sp.effectSummary}`
-            : `Lanzado en la mesa. Espacio de Nv. ${sp.level} consumido (${pool ? `${pool.used + 1}/${pool.total}` : ''}). Alcance: ${sp.range}. ${sp.effectSummary}`,
-        isPhysical: true
+      const spec = buildSpellRollSpec(sp, character);
+      const sourceId = `spell-${sp.slug}`;
+      const slotWarning = slotCheck.isCantrip
+        ? 'Truco a voluntad (0 ranuras)'
+        : `Consumirá 1 ranura de Nivel ${sp.level} (${Math.max(0, slotCheck.remaining - 1)}/${slotCheck.total} restantes tras lanzar)`;
+
+      openTabletopRoll({
+        sourceId,
+        title: sp.name,
+        subtitle: `${sp.school} · ${sp.castingTime} · ${sp.range}`,
+        badge: slotCheck.isCantrip ? 'Truco' : `Nv. ${sp.level}`,
+        kind: spec.tabletopKind,
+        category: spec.category,
+        d20Modifier: spec.hasAttackRoll
+          ? spec.spellAttackBonus
+          : spec.hasAbilityCheck
+            ? spec.spellAbilityMod
+            : undefined,
+        d20Label: spec.hasAttackRoll
+          ? 'Tirada de Ataque de Conjuro (1d20)'
+          : 'Prueba de Característica Mágica (1d20)',
+        showCritBadges: spec.hasAttackRoll,
+        damageFormula: spec.damageFormula,
+        damageLabel: spec.damageLabel,
+        damageOptional: spec.tabletopKind === 'attack_damage',
+        extraDamageNotes: spec.extraNotes,
+        saveDcLabel: spec.saveDcLabel,
+        slotConsumptionWarning: slotWarning,
+        effectDescription: sp.effectSummary,
+        hasAdvantageReminder: spec.hasAttackRoll && hasInspiration,
+        hasDisadvantageReminder: spec.hasAttackRoll && hasDisadvantage,
+        confirmButtonLabel:
+          spec.tabletopKind === 'utility_action'
+            ? 'Confirmar Lanzamiento'
+            : 'Registrar Conjuro',
+        onConfirm: ({ d20, damageDiceSum, damageTotal, effectiveDamageFormula, notes }) => {
+          // Consumir ranura únicamente al confirmar (evita gastar ranura si el usuario cancela)
+          const slotInfo = consumeSlotAndDescribe(sp, false);
+          if (slotInfo === null) return;
+          return buildTabletopSpellResult({
+            spell: sp,
+            spec,
+            slotInfo,
+            d20,
+            damageDiceSum,
+            damageTotal,
+            effectiveDamageFormula,
+            notes
+          });
+        }
       });
-    } else {
-      // Modo digital
-      const match = sp.effectSummary.match(/(\d+)d(\d+)/);
-      if (match) {
-        handleRollAttack(
-          `Conjuro: ${sp.name}`,
-          character.spell_attack_bonus || 7,
-          match[0]
-        );
-      } else {
-        setRolledAction({
-          title: `Conjuro: ${sp.name}`,
-          d20: 20,
-          modifier: 0,
-          total: 20,
-          details: isRitual
-            ? `Lanzado como Ritual (10 min). Alcance: ${sp.range}. ${sp.effectSummary}`
-            : isCantrip
-              ? `Truco lanzado. Alcance: ${sp.range}. ${sp.effectSummary}`
-              : `Espacio Nv. ${sp.level} consumido (${pool ? `${pool.used + 1}/${pool.total}` : ''}). Alcance: ${sp.range}. ${sp.effectSummary}`,
-          isPhysical: false
-        });
-      }
+      return;
     }
 
-    // Desplazar suavemente hacia el banner para que el usuario vea el resultado
-    if (rolledActionRef.current) {
-      rolledActionRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
+    // Modo digital o ritual
+    const slotInfo = consumeSlotAndDescribe(sp, isRitual);
+    if (slotInfo === null) return;
+
+    const result = executeDigitalSpellRoll(sp, character, slotInfo);
+    publishRollResult(result);
   };
 
   const renderSpellCard = (sp: CanonicalSpellData) => {
     const isCantrip = sp.level === 0;
-    const pool = sp.level > 0 ? (spellSlots[String(sp.level)] || spellSlots[sp.level]) : undefined;
-    const hasSlots = isCantrip || Boolean(pool && pool.used < pool.total);
-    const slotsRemaining = pool ? pool.total - pool.used : 0;
+    const rawSlots = character.spell_slots || {};
+    const standardPool = sp.level > 0 ? (rawSlots[String(sp.level)] || rawSlots[sp.level]) : undefined;
+    const pactPool = rawSlots['pact'];
+    const hasStandardSlot = Boolean(standardPool && standardPool.used < standardPool.total);
+    const hasPactSlot = Boolean(pactPool && pactPool.used < pactPool.total && combatResources.pactMagic && combatResources.pactMagic.slotLevel >= sp.level);
+    const hasSlots = isCantrip || hasStandardSlot || hasPactSlot;
+    const slotsRemaining = standardPool ? standardPool.total - standardPool.used : (hasPactSlot && pactPool ? pactPool.total - pactPool.used : 0);
     const feedback = castFeedback[sp.slug];
 
     return (
       <div
         key={sp.slug}
-        className="p-2.5 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique space-y-1.5 hover:border-dnd-gold transition text-xs min-w-0"
+        className="p-2.5 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique flex flex-col justify-between space-y-2 hover:border-dnd-gold transition text-xs min-w-0"
       >
+        <div className="space-y-1.5">
         <div className="flex items-start justify-between gap-1.5">
-          <div>
-            <span className="font-dnd-title font-bold text-dnd-crimson leading-tight block break-words">
-              {sp.name}
-            </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1">
+              <span className="font-dnd-title font-bold text-dnd-crimson leading-tight truncate">
+                {sp.name}
+              </span>
+              <InfoPopover
+                title={sp.name}
+                description={sp.effectSummary}
+                actionType={sp.castingTime}
+                cost={isCantrip ? 'Truco (Gratis)' : `Ranura Nv. ${sp.level}`}
+                badge={`${sp.school}${sp.range ? ` • ${sp.range}` : ''}`}
+              />
+            </div>
             <span className="text-[10px] text-dnd-ink-muted font-dnd-body block">
               {sp.school} • {sp.range}
             </span>
@@ -378,53 +451,51 @@ export function CombatConsoleView({
           {sp.effectSummary}
         </p>
 
-        {/* Feedback visual interactivo tras lanzamiento */}
         {feedback && (
-          <div className="px-2 py-1 rounded-xs bg-emerald-800 text-emerald-100 font-dnd-title font-bold text-[10px] text-center animate-in fade-in shadow-xs">
+          <div className="px-2 py-1 rounded-sm bg-dnd-crimson-surface border border-dnd-crimson/60 text-dnd-crimson font-dnd-title font-bold text-[10px] text-center shadow-sm">
             {feedback}
           </div>
         )}
+        </div>
 
         {!readOnly && (
-          <div className="pt-1.5 border-t border-dnd-border-antique/50 space-y-1">
-            {/* Opciones de Lanzamiento: Digital vs Mesa */}
+          <div className="pt-1.5 border-t border-dnd-border-antique/50 space-y-1.5">
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
                 disabled={!hasSlots}
                 onClick={() => handleCastSpell(sp, 'digital')}
-                className={`py-1 px-1.5 rounded-xs border text-[10px] font-dnd-title font-bold uppercase tracking-wider flex items-center justify-center gap-1 transition ${
+                className={`py-1 px-1.5 rounded-sm border text-[10px] font-dnd-title font-bold uppercase tracking-wider flex items-center justify-center gap-1 transition ${
                   hasSlots
-                    ? 'bg-dnd-parchment-contrast hover:bg-dnd-parchment border-dnd-border-antique hover:border-dnd-gold text-dnd-crimson shadow-xs'
+                    ? 'bg-dnd-parchment-contrast hover:bg-dnd-parchment border-dnd-border-antique hover:border-dnd-gold text-dnd-crimson shadow-sm cursor-pointer'
                     : 'bg-dnd-parchment-contrast/50 border-dnd-border-antique/40 text-dnd-ink-muted/50 cursor-not-allowed'
                 }`}
                 title={hasSlots ? (isCantrip ? 'Lanzar truco digitalmente' : `Lanzar digital (-1 ranura Nv.${sp.level})`) : `Sin ranuras de Nivel ${sp.level}`}
               >
-                <Sparkles className="w-2.5 h-2.5 text-dnd-gold" />
-                <span>💻 Digital {!isCantrip && pool ? `(${slotsRemaining}/${pool.total})` : ''}</span>
+                <Dices className="w-3 h-3 text-dnd-gold shrink-0" />
+                <span>Digital {!isCantrip ? `(${slotsRemaining})` : ''}</span>
               </button>
 
               <button
                 type="button"
                 disabled={!hasSlots}
                 onClick={() => handleCastSpell(sp, 'table')}
-                className={`py-1 px-1.5 rounded-xs border text-[10px] font-dnd-title font-bold uppercase tracking-wider flex items-center justify-center gap-1 transition ${
+                className={`py-1 px-1.5 rounded-sm border text-[10px] font-dnd-title font-bold uppercase tracking-wider flex items-center justify-center gap-1 transition ${
                   hasSlots
-                    ? 'bg-dnd-parchment-contrast hover:bg-dnd-parchment border-dnd-border-antique hover:border-dnd-gold text-dnd-ink shadow-xs'
+                    ? 'bg-dnd-parchment-contrast hover:bg-dnd-parchment border-dnd-border-antique hover:border-dnd-gold text-dnd-ink shadow-sm cursor-pointer'
                     : 'bg-dnd-parchment-contrast/50 border-dnd-border-antique/40 text-dnd-ink-muted/50 cursor-not-allowed'
                 }`}
-                title={hasSlots ? (isCantrip ? 'Lanzar truco en mesa' : `Lanzar en mesa (-1 ranura Nv.${sp.level})`) : `Sin ranuras de Nivel ${sp.level}`}
+                title={hasSlots ? (isCantrip ? 'Registrar lanzamiento en mesa' : `Lanzar en mesa (-1 ranura Nv.${sp.level})`) : `Sin ranuras de Nivel ${sp.level}`}
               >
                 <span>🎲 En Mesa</span>
               </button>
             </div>
 
-            {/* Opción Ritual adicional si el conjuro lo permite */}
             {sp.ritual && (
               <button
                 type="button"
                 onClick={() => handleCastSpell(sp, 'ritual')}
-                className="w-full py-1 px-1.5 rounded-xs bg-amber-950/20 hover:bg-amber-950/30 border border-amber-700/40 hover:border-amber-600 text-amber-800 dark:text-amber-300 text-[10px] font-dnd-title font-bold uppercase tracking-wider flex items-center justify-center gap-1 transition"
+                className="w-full py-1 px-1.5 rounded-sm bg-amber-950/20 hover:bg-amber-950/30 border border-amber-700/40 hover:border-amber-600 text-amber-800 dark:text-amber-300 text-[10px] font-dnd-title font-bold uppercase tracking-wider flex items-center justify-center gap-1 transition cursor-pointer"
                 title="Lanzar como Ritual (+10 minutos). No gasta ranura de conjuro."
               >
                 <span>📖 Lanzar como Ritual (0 ranuras)</span>
@@ -436,17 +507,35 @@ export function CombatConsoleView({
                 ⚠️ Sin ranuras de Nivel {sp.level} disponibles
               </span>
             )}
+
+            <InlineRollBadge sourceId={`spell-${sp.slug}`} />
           </div>
         )}
       </div>
     );
   };
 
+  // Renderizador unificado de armas equipadas para Acción Principal y Reacción
+  const renderWeaponCard = (wpn: InventoryItem, idx: number, context: 'action' | 'reaction') => (
+    <EquippedWeaponCard
+      key={`${context}-${wpn.slug || idx}`}
+      character={character}
+      item={wpn}
+      index={idx}
+      context={context}
+      tacticalState={getWeaponTacticalState(wpn)}
+      onUpdateTacticalState={patch => handleWeaponTacticalPatch(wpn, patch)}
+      readOnly={readOnly}
+      hasInspiration={hasInspiration}
+      hasDisadvantage={hasDisadvantage}
+    />
+  );
+
   return (
     <div className="space-y-6">
-      {/* 1. Indicador de Concentración y Avisos Tácticos del Estado Evaluado */}
+      {/* 1. DISPOSICIÓN SUPERIOR: Concentración, Aptitudes y Condiciones */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Concentración Activa */}
+        {/* Concentración Arcana */}
         <div className="p-4 rounded-sm bg-dnd-parchment text-dnd-ink border-2 border-dnd-border-antique dnd-notched flex items-center justify-between shadow-md">
           <div className="flex items-center gap-3">
             <div className={`w-10 h-10 rounded-sm flex items-center justify-center shrink-0 border ${
@@ -478,7 +567,7 @@ export function CombatConsoleView({
           {!readOnly && character.concentrating_on && (
             <button
               onClick={() => onToggleConcentration?.(null)}
-              className="px-2.5 py-1.5 rounded-sm bg-dnd-parchment-contrast hover:bg-dnd-crimson-surface border border-dnd-border-antique hover:border-dnd-crimson text-dnd-ink-muted hover:text-dnd-crimson text-xs font-dnd-title font-bold uppercase tracking-wider transition"
+              className="px-2.5 py-1.5 rounded-sm bg-dnd-parchment-contrast hover:bg-dnd-crimson-surface border border-dnd-border-antique hover:border-dnd-crimson text-dnd-ink-muted hover:text-dnd-crimson text-xs font-dnd-title font-bold uppercase tracking-wider transition cursor-pointer"
               title="Romper concentración"
             >
               Terminar
@@ -486,7 +575,7 @@ export function CombatConsoleView({
           )}
         </div>
 
-        {/* Aptitud Mágica y CD de Salvación (con soporte multiclase) */}
+        {/* Aptitudes Mágicas y CD de Salvación (con soporte multiclase) */}
         <div className="p-4 rounded-sm bg-dnd-parchment text-dnd-ink border-2 border-dnd-border-antique dnd-notched space-y-2 shadow-md">
           <div className="flex items-center justify-between border-b border-dnd-border-antique/80 pb-1.5">
             <span className="text-[11px] font-dnd-title font-bold text-dnd-crimson uppercase tracking-wider">
@@ -522,7 +611,7 @@ export function CombatConsoleView({
         </div>
       </div>
 
-      {/* Avisos Tácticos del Evaluador de Estado (TASK-02 evaluateCharacterState) */}
+      {/* Avisos Tácticos del Evaluador de Estado */}
       {evaluatedState && (evaluatedState.tacticalReminders.length > 0 || evaluatedState.disadvantages.length > 0) && (
         <div className="p-3.5 rounded-sm bg-dnd-parchment border-2 border-dnd-border-antique dnd-notched space-y-2 shadow-md">
           <div className="flex items-center gap-2 text-xs font-dnd-title font-bold text-dnd-crimson uppercase tracking-wide">
@@ -544,484 +633,33 @@ export function CombatConsoleView({
         </div>
       )}
 
-      {/* 2. Armas y Ataques Listos para Tirar */}
-      <div className="p-4 sm:p-5 rounded-sm bg-dnd-parchment text-dnd-ink border-2 border-dnd-border-antique dnd-notched space-y-4 shadow-md">
-        <div className="flex items-center justify-between border-b border-dnd-border-antique/80 pb-2">
-          <div className="flex items-center gap-2">
-            <Swords className="w-4 h-4 text-dnd-gold" />
-            <h3 className="font-dnd-title font-bold text-sm text-dnd-crimson tracking-wide uppercase">
-              Armas Equipadas y Ataques de Combate
-            </h3>
-          </div>
-          <span className="text-xs font-dnd-title text-dnd-ink-muted">
-            Agarre / Empujón CD: <strong className="text-dnd-crimson">{grappleDc}</strong>
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {equippedWeapons.map((wpn, idx) => {
-            const meta = wpn.weapon;
-            const isFinesse = meta?.finesse;
-            const isRanged = meta?.ranged;
-            const magicBonus = meta?.magicalBonus ?? 0;
-
-            // Calcular modificador de ataque
-            const abilityMod = isRanged ? dexMod : isFinesse ? Math.max(strMod, dexMod) : strMod;
-            const attackBonus = abilityMod + pb + magicBonus;
-
-            // Fórmula de daño
-            const baseDice = meta?.damageDice || '1d6';
-            const dmgMod = abilityMod + magicBonus;
-            const damageFormula = `${baseDice}${formatModifier(dmgMod)} ${meta?.damageType || 'daño'}`;
-
-            return (
-              <div
-                key={wpn.slug || idx}
-                className="p-3.5 rounded-sm bg-dnd-parchment-dark border-2 border-dnd-border-antique flex flex-col justify-between space-y-3 hover:border-dnd-gold transition shadow-xs"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="font-dnd-title font-bold text-sm text-dnd-crimson block uppercase tracking-wide">
-                        {wpn.name}
-                      </span>
-                      <span className="text-[11px] text-dnd-ink-muted font-dnd-body block mt-0.5">
-                        {isFinesse ? 'Sutil (Fuerza o Destreza)' : isRanged ? 'A distancia' : 'Cuerpo a cuerpo'}
-                        {meta?.versatileDice ? ` · Versátil (${meta.versatileDice})` : ''}
-                      </span>
-                    </div>
-                    <span className="px-2 py-0.5 rounded-sm bg-dnd-parchment-contrast border border-dnd-border-antique text-dnd-crimson font-dnd-title font-bold text-xs shrink-0">
-                      {formatModifier(attackBonus - exhaustion * 2)} al impacto
-                    </span>
-                  </div>
-
-                  {/* Desglose de Daño y Efectos de Impacto */}
-                  <div className="mt-2 space-y-1 text-xs">
-                    <div className="text-dnd-ink font-dnd-title font-semibold">
-                      Daño: <span className="text-dnd-crimson font-bold">{damageFormula}</span>
-                      {meta?.extraDamage?.map((ex, i) => (
-                        <span key={i} className="text-dnd-terracotta font-semibold ml-1">
-                          + {ex.dice} {ex.type}
-                        </span>
-                      ))}
-                    </div>
-                    {meta?.onHitEffect && (
-                      <p className="text-[11px] text-dnd-ink-muted font-dnd-body leading-tight">
-                        ⚡ <strong className="text-dnd-ink font-semibold">Impacto:</strong> {meta.onHitEffect}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {/* Botones de Tirada: Digital o Físico en Mesa */}
-                {!readOnly && (
-                  <div className="space-y-2 pt-1 border-t border-dnd-border-antique/50">
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleRollAttack(wpn.name, attackBonus, `${baseDice}+${dmgMod}`)}
-                        className="py-1.5 px-2.5 rounded-sm bg-dnd-parchment-contrast hover:bg-dnd-parchment border border-dnd-border-antique hover:border-dnd-gold text-dnd-crimson text-xs font-dnd-title font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition shadow-xs"
-                        title="Tirar ataque y daño digitalmente"
-                      >
-                        <Dices className="w-3.5 h-3.5 text-dnd-gold" />
-                        <span>Tirar Digital</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (activePhysicalWeapon === wpn.name) {
-                            setActivePhysicalWeapon(null);
-                          } else {
-                            setActivePhysicalWeapon(wpn.name);
-                            setPhysicalD20(10);
-                            setPhysicalDamage('');
-                          }
-                        }}
-                        className={`py-1.5 px-2.5 rounded-sm border text-xs font-dnd-title font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition shadow-xs ${
-                          activePhysicalWeapon === wpn.name
-                            ? 'bg-dnd-gold/20 border-dnd-gold text-dnd-gold shadow-sm'
-                            : 'bg-dnd-parchment-contrast hover:bg-dnd-parchment border-dnd-border-antique text-dnd-ink'
-                        }`}
-                        title="Registrar tirada física de dados en la mesa"
-                      >
-                        <span>🎲 Tiré en Mesa</span>
-                      </button>
-                    </div>
-
-                    {/* Panel Desplegable de Tirada Física en Mesa para esta arma */}
-                    {activePhysicalWeapon === wpn.name && (
-                      <div className="p-3 rounded-sm bg-dnd-parchment border-2 border-dnd-gold space-y-2.5 animate-in fade-in shadow-md">
-                        <div className="flex items-center justify-between border-b border-dnd-border-antique pb-1">
-                          <span className="text-[11px] font-dnd-title font-bold text-dnd-crimson uppercase tracking-wide flex items-center gap-1">
-                            🎲 Tirada Física en Mesa: {wpn.name}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setActivePhysicalWeapon(null)}
-                            className="text-xs text-dnd-ink-muted hover:text-dnd-ink px-1 rounded"
-                          >
-                            ✕
-                          </button>
-                        </div>
-
-                        {/* 1. Selector d20 para el Ataque */}
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between">
-                            <label className="text-[11px] text-dnd-ink-muted font-dnd-body font-medium">
-                              Dado de Impacto (1d20):
-                            </label>
-                            <span className="text-[11px] font-dnd-title font-bold text-dnd-gold">
-                              d20: {physicalD20} {formatModifier(attackBonus - exhaustion * 2)} = <span className="text-dnd-crimson text-xs font-black">{physicalD20 + attackBonus - exhaustion * 2}</span>
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-1 flex-wrap">
-                            {[1, 5, 8, 10, 12, 15, 18, 19, 20].map(v => (
-                              <button
-                                key={v}
-                                type="button"
-                                onClick={() => setPhysicalD20(v)}
-                                className={`px-2 py-0.5 rounded text-xs font-dnd-title font-bold transition ${
-                                  physicalD20 === v
-                                    ? v === 20
-                                      ? 'bg-dnd-gold text-white shadow-sm ring-1 ring-dnd-gold'
-                                      : v === 1
-                                        ? 'bg-dnd-crimson text-white shadow-sm ring-1 ring-dnd-crimson'
-                                        : 'bg-dnd-crimson text-white shadow-sm'
-                                    : 'bg-dnd-parchment-contrast border border-dnd-border-antique text-dnd-ink hover:border-dnd-gold'
-                                }`}
-                              >
-                                {v === 20 ? '20 ⭐' : v === 1 ? '1 💀' : v}
-                              </button>
-                            ))}
-                            <input
-                              type="number"
-                              min={1}
-                              max={20}
-                              value={physicalD20}
-                              onChange={(e) => {
-                                const val = parseInt(e.target.value, 10);
-                                if (!isNaN(val)) setPhysicalD20(Math.min(20, Math.max(1, val)));
-                              }}
-                              className="w-12 px-1 py-0.5 rounded bg-dnd-parchment-contrast border border-dnd-border-antique text-center font-dnd-title text-xs font-bold text-dnd-crimson focus:outline-none focus:border-dnd-gold"
-                            />
-                          </div>
-                        </div>
-
-                        {/* 2. Daño Físico Obtenido en Mesa */}
-                        <div className="space-y-1 pt-1 border-t border-dnd-border-antique">
-                          <div className="flex items-center justify-between">
-                            <label className="text-[11px] text-dnd-ink-muted font-dnd-body font-medium">
-                              Daño obtenido en la mesa ({damageFormula}):
-                            </label>
-                            <span className="text-[10px] text-dnd-ink-muted font-dnd-title">Dados + Mod.</span>
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="number"
-                              min={0}
-                              max={200}
-                              placeholder="Total sacado ej: 11"
-                              value={physicalDamage}
-                              onChange={(e) => setPhysicalDamage(e.target.value)}
-                              className="flex-1 px-2.5 py-1 rounded bg-dnd-parchment-contrast border border-dnd-border-antique text-xs font-dnd-title text-dnd-ink focus:outline-none focus:border-dnd-gold placeholder:text-dnd-ink-subtle"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleRegisterPhysicalAttack(wpn.name, attackBonus, damageFormula, physicalD20, physicalDamage)}
-                              className="px-3 py-1 rounded-md bg-dnd-crimson hover:bg-dnd-crimson-hover text-white font-dnd-title font-bold text-xs uppercase tracking-wider transition shadow-sm"
-                            >
-                              Registrar
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-
-          {/* Tarjeta de Ataque Desarmado Dinámico (Reglas de Monje / Artes Marciales vs Estándar) */}
-          {(() => {
-            const unarmedAtkBonus = isMonk && isMartialArtsAvailable
-              ? dexMod + pb
-              : strMod + pb;
-            const unarmedDamageFormula = isMonk && isMartialArtsAvailable
-              ? `1d6${formatModifier(dexMod)} contundente`
-              : `${Math.max(1, 1 + strMod)} contundente`;
-            const unarmedTitle = isMonk && isMartialArtsAvailable
-              ? 'Ataque Desarmado (Artes Marciales - Monje)'
-              : isMonk
-                ? 'Ataque Desarmado (Estándar)'
-                : 'Ataque Desarmado';
-            const unarmedSubtitle = isMonk && isMartialArtsAvailable
-              ? 'Monje sin armadura · Usa Destreza · Golpe desarmado adicional como Acción Adicional'
-              : isMonk
-                ? '⚠️ Artes Marciales desactivadas por armadura equipada (usa Fuerza base)'
-                : 'Ataque básico sin armas';
-
-            return (
-              <div className="p-3.5 rounded-sm bg-dnd-parchment-dark border-2 border-dnd-border-antique flex flex-col justify-between space-y-3 hover:border-dnd-gold transition shadow-xs">
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="font-dnd-title font-bold text-sm text-dnd-crimson block uppercase tracking-wide">
-                        {unarmedTitle}
-                      </span>
-                      <span className="text-[11px] text-dnd-ink-muted font-dnd-body block mt-0.5">
-                        {unarmedSubtitle}
-                      </span>
-                    </div>
-                    <span className="px-2 py-0.5 rounded-sm bg-dnd-parchment-contrast border border-dnd-border-antique text-dnd-crimson font-dnd-title font-bold text-xs shrink-0">
-                      {formatModifier(unarmedAtkBonus - exhaustion * 2)} al impacto
-                    </span>
-                  </div>
-
-                  <div className="mt-2 space-y-1 text-xs">
-                    <div className="text-dnd-ink font-dnd-title font-semibold">
-                      Daño: <span className="text-dnd-crimson font-bold">{unarmedDamageFormula}</span>
-                    </div>
-                    {isMonk && isMartialArtsAvailable && (
-                      <p className="text-[11px] text-dnd-ink-muted font-dnd-body leading-tight">
-                        🥋 <strong className="text-dnd-ink font-semibold">Artes Marciales:</strong> Puedes asestar 1 golpe desarmado como Acción Adicional gratis, o 2 con Ráfaga de Golpes (1 Ki).
-                      </p>
-                    )}
-                    {isMonk && !isMartialArtsAvailable && (
-                      <p className="text-[11px] text-dnd-crimson font-dnd-body leading-tight">
-                        🛡️ <strong className="font-semibold">Armadura Equipada:</strong> Desequipa la armadura en la Vista C para habilitar el dado 1d6 de Artes Marciales y el bono de +10 pies de velocidad.
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {!readOnly && (
-                  <div className="space-y-2 pt-1 border-t border-dnd-border-antique/50">
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleRollAttack(unarmedTitle, unarmedAtkBonus, isMonk && isMartialArtsAvailable ? `1d6+${dexMod}` : `${Math.max(1, 1 + strMod)}`)}
-                        className="py-1.5 px-2.5 rounded-sm bg-dnd-parchment-contrast hover:bg-dnd-parchment border border-dnd-border-antique hover:border-dnd-gold text-dnd-crimson text-xs font-dnd-title font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition shadow-xs"
-                        title="Tirar ataque desarmado digitalmente"
-                      >
-                        <Dices className="w-3.5 h-3.5 text-dnd-gold" />
-                        <span>Tirar Digital</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (activePhysicalWeapon === unarmedTitle) {
-                            setActivePhysicalWeapon(null);
-                          } else {
-                            setActivePhysicalWeapon(unarmedTitle);
-                            setPhysicalD20(10);
-                            setPhysicalDamage('');
-                          }
-                        }}
-                        className={`py-1.5 px-2.5 rounded-sm border text-xs font-dnd-title font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition shadow-xs ${
-                          activePhysicalWeapon === unarmedTitle
-                            ? 'bg-dnd-gold/20 border-dnd-gold text-dnd-gold shadow-sm'
-                            : 'bg-dnd-parchment-contrast hover:bg-dnd-parchment border-dnd-border-antique text-dnd-ink'
-                        }`}
-                        title="Registrar tirada física de ataque desarmado en la mesa"
-                      >
-                        <span>🎲 Tiré en Mesa</span>
-                      </button>
-                    </div>
-
-                    {/* Panel Desplegable de Tirada Física en Mesa para Ataque Desarmado */}
-                    {activePhysicalWeapon === unarmedTitle && (
-                      <div className="p-3 rounded-sm bg-dnd-parchment border-2 border-dnd-gold space-y-2.5 animate-in fade-in shadow-md">
-                        <div className="flex items-center justify-between border-b border-dnd-border-antique pb-1">
-                          <span className="text-[11px] font-dnd-title font-bold text-dnd-crimson uppercase tracking-wide flex items-center gap-1">
-                            🎲 Tirada Física en Mesa: {unarmedTitle}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setActivePhysicalWeapon(null)}
-                            className="text-xs text-dnd-ink-muted hover:text-dnd-ink px-1 rounded"
-                          >
-                            ✕
-                          </button>
-                        </div>
-
-                        {/* 1. Selector d20 para el Ataque */}
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between">
-                            <label className="text-[11px] text-dnd-ink-muted font-dnd-body font-medium">
-                              Dado de Impacto (1d20):
-                            </label>
-                            <span className="text-[11px] font-dnd-title font-bold text-dnd-gold">
-                              d20: {physicalD20} {formatModifier(unarmedAtkBonus - exhaustion * 2)} = <span className="text-dnd-crimson text-xs font-black">{physicalD20 + unarmedAtkBonus - exhaustion * 2}</span>
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-1 flex-wrap">
-                            {[1, 5, 8, 10, 12, 15, 18, 19, 20].map(v => (
-                              <button
-                                key={v}
-                                type="button"
-                                onClick={() => setPhysicalD20(v)}
-                                className={`px-2 py-0.5 rounded text-xs font-dnd-title font-bold transition ${
-                                  physicalD20 === v
-                                    ? v === 20
-                                      ? 'bg-dnd-gold text-white shadow-sm ring-1 ring-dnd-gold'
-                                      : v === 1
-                                        ? 'bg-dnd-crimson text-white shadow-sm ring-1 ring-dnd-crimson'
-                                        : 'bg-dnd-crimson text-white shadow-sm'
-                                    : 'bg-dnd-parchment-contrast border border-dnd-border-antique text-dnd-ink hover:border-dnd-gold'
-                                }`}
-                              >
-                                {v === 20 ? '20 ⭐' : v === 1 ? '1 💀' : v}
-                              </button>
-                            ))}
-                            <input
-                              type="number"
-                              min={1}
-                              max={20}
-                              value={physicalD20}
-                              onChange={(e) => {
-                                const val = parseInt(e.target.value, 10);
-                                if (!isNaN(val)) setPhysicalD20(Math.min(20, Math.max(1, val)));
-                              }}
-                              className="w-12 px-1 py-0.5 rounded bg-dnd-parchment-contrast border border-dnd-border-antique text-center font-dnd-title text-xs font-bold text-dnd-crimson focus:outline-none focus:border-dnd-gold"
-                            />
-                          </div>
-                        </div>
-
-                        {/* 2. Daño Físico Obtenido en Mesa */}
-                        <div className="space-y-1 pt-1 border-t border-dnd-border-antique">
-                          <div className="flex items-center justify-between">
-                            <label className="text-[11px] text-dnd-ink-muted font-dnd-body font-medium">
-                              Daño obtenido en la mesa ({unarmedDamageFormula}):
-                            </label>
-                            <span className="text-[10px] text-dnd-ink-muted font-dnd-title">Dados + Mod.</span>
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="number"
-                              min={0}
-                              max={200}
-                              placeholder="Total sacado ej: 5"
-                              value={physicalDamage}
-                              onChange={(e) => setPhysicalDamage(e.target.value)}
-                              className="flex-1 px-2.5 py-1 rounded bg-dnd-parchment-contrast border border-dnd-border-antique text-xs font-dnd-title text-dnd-ink focus:outline-none focus:border-dnd-gold placeholder:text-dnd-ink-subtle"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleRegisterPhysicalAttack(unarmedTitle, unarmedAtkBonus, unarmedDamageFormula, physicalD20, physicalDamage)}
-                              className="px-3 py-1 rounded-md bg-dnd-crimson hover:bg-dnd-crimson-hover text-white font-dnd-title font-bold text-xs uppercase tracking-wider transition shadow-sm"
-                            >
-                              Registrar
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-        </div>
-
-        {/* Modal / Banner de Resultado de Tirada en Vivo */}
-        {rolledAction && (
-          <div ref={rolledActionRef} className={`p-4 rounded-sm bg-dnd-parchment border-2 flex items-center justify-between gap-4 animate-in fade-in shadow-lg ${
-            rolledAction.isCrit
-              ? 'border-dnd-gold ring-1 ring-dnd-gold'
-              : rolledAction.isFumble
-                ? 'border-dnd-crimson ring-1 ring-dnd-crimson'
-                : 'border-dnd-border-antique'
-          }`}>
-            <div className="flex items-center gap-3">
-              <div className={`w-12 h-12 rounded-sm flex items-center justify-center font-dnd-title font-black text-xl shrink-0 shadow-md ${
-                rolledAction.isCrit
-                  ? 'bg-dnd-gold text-white'
-                  : rolledAction.isFumble
-                    ? 'bg-dnd-crimson text-white'
-                    : 'bg-dnd-parchment-contrast border border-dnd-border-antique text-dnd-crimson'
-              }`}>
-                {rolledAction.d20}
-              </div>
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-xs font-dnd-title font-bold text-dnd-crimson uppercase tracking-wide">
-                    {rolledAction.title}
-                  </span>
-                  <span className={`px-2 py-0.5 rounded-md text-xs font-dnd-title font-bold uppercase tracking-wider ${
-                    rolledAction.isPhysical
-                      ? 'bg-dnd-gold-surface border border-dnd-gold text-dnd-gold'
-                      : 'bg-dnd-parchment-contrast border border-dnd-border-antique text-dnd-ink-muted'
-                  }`}>
-                    {rolledAction.isPhysical ? '🎲 En Mesa' : '💻 Digital'}
-                  </span>
-                  {rolledAction.isCrit && (
-                    <span className="px-2 py-0.5 rounded-md text-xs font-dnd-title font-bold bg-dnd-gold text-white">
-                      ¡CRÍTICO!
-                    </span>
-                  )}
-                  {rolledAction.isFumble && (
-                    <span className="px-2 py-0.5 rounded-md text-xs font-dnd-title font-bold bg-dnd-crimson text-white">
-                      ¡PIFIA!
-                    </span>
-                  )}
-                </div>
-
-                <div className="text-[11px] text-dnd-ink-muted font-dnd-title">
-                  d{rolledAction.damageDice ? '20' : ''} ({rolledAction.d20}) {formatModifier(rolledAction.modifier)} = <strong className="text-dnd-crimson text-sm font-bold">{rolledAction.total}</strong> al resultado
-                </div>
-
-                {rolledAction.damageResult !== undefined && (
-                  <span className="text-[11px] text-[#15803d] font-dnd-title font-bold block">
-                    Daño ({rolledAction.damageDice}): <strong>+{rolledAction.damageResult}</strong> PG
-                  </span>
-                )}
-                {rolledAction.details && (
-                  <span className="text-[10px] text-dnd-gold font-dnd-body font-semibold block">
-                    {rolledAction.details}
-                  </span>
-                )}
-              </div>
+      {/* 2. TIRADOR TÁCTICO LIBRE: Panel Dedicado Superior e Independiente (Solito) */}
+      {!readOnly && (
+        <div className="p-4 sm:p-5 rounded-sm bg-dnd-parchment text-dnd-ink border-2 border-dnd-border-antique dnd-notched space-y-3.5 shadow-md">
+          <div className="flex items-center justify-between border-b border-dnd-border-antique/80 pb-2">
+            <div className="flex items-center gap-2">
+              <Dices className="w-4 h-4 text-dnd-gold" />
+              <h3 className="font-dnd-title font-bold text-sm text-dnd-crimson tracking-wide uppercase">
+                Tirador de Dados Digitales
+              </h3>
             </div>
-            <button
-              onClick={() => setRolledAction(null)}
-              className="text-dnd-ink-muted hover:text-dnd-ink text-xs transition px-2 py-1 self-start sm:self-center font-dnd-title uppercase"
-            >
-              ✕ Cerrar
-            </button>
+            <span className="text-xs text-dnd-ink-muted font-dnd-title hidden sm:inline">
+              d4 · d6 · d8 · d10 · d12 · d20 · d100
+            </span>
           </div>
-        )}
 
-        {/* Tirador Táctico Rápido (Dados Libres para Bufos, Salvaciones o Reglas Caseras) */}
-        {!readOnly && (
-          <div className="p-3.5 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique space-y-3">
-            <div className="flex items-center justify-between border-b border-dnd-border-antique/50 pb-1.5">
-              <div className="flex items-center gap-1.5 text-xs font-dnd-title font-bold uppercase text-dnd-crimson">
-                <Dices className="w-4 h-4 text-dnd-gold" />
-                <span>Tirador Táctico Libre (Mesa o Digital para Bufos / Reglas)</span>
-              </div>
-              <span className="text-[10px] text-dnd-ink-muted font-dnd-title">d4 · d6 · d8 · d10 · d12 · d20</span>
-            </div>
-
+          <div className="space-y-3">
+            {/* Fila 1: Selectores de tipo de dado */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              {/* Selector de tipo de dado */}
               <div className="flex items-center gap-1.5 flex-wrap">
-                {[4, 6, 8, 10, 12, 20].map(sides => (
+                {[4, 6, 8, 10, 12, 20, 100].map(sides => (
                   <button
                     key={sides}
                     type="button"
-                    onClick={() => {
-                      setTacticalDieType(sides);
-                    }}
-                    className={`px-2.5 py-1 rounded-md text-xs font-dnd-title font-bold transition ${
+                    onClick={() => setTacticalDieType(sides)}
+                    className={`px-3 py-1.5 rounded-sm text-xs font-dnd-title font-bold uppercase tracking-wider transition cursor-pointer ${
                       tacticalDieType === sides
-                        ? 'bg-dnd-crimson text-white shadow-sm'
+                        ? 'bg-dnd-crimson text-white shadow-sm ring-1 ring-dnd-crimson'
                         : 'bg-dnd-parchment-contrast border border-dnd-border-antique text-dnd-ink hover:border-dnd-gold'
                     }`}
                   >
@@ -1030,383 +668,902 @@ export function CombatConsoleView({
                 ))}
               </div>
 
-              {/* Modificador y Descripción opcional */}
+              {/* Modificador y Motivo */}
               <div className="flex items-center gap-2 w-full sm:w-auto">
                 <input
                   type="text"
-                  placeholder="Motivo (ej: Guía 1d4, Salvación...)"
+                  placeholder="Motivo (ej: Guía 1d4, Salvación FUE, Iniciativa...)"
                   value={tacticalDescription}
                   onChange={(e) => setTacticalDescription(e.target.value)}
-                  className="flex-1 sm:w-44 px-2 py-1 rounded bg-dnd-parchment-contrast border border-dnd-border-antique text-xs text-dnd-ink placeholder:text-dnd-ink-subtle focus:outline-none focus:border-dnd-gold"
+                  className="flex-1 sm:w-60 px-2.5 py-1 rounded-sm bg-dnd-parchment-contrast border border-dnd-border-antique text-xs text-dnd-ink placeholder:text-dnd-ink-subtle focus:outline-none focus:border-dnd-gold"
                 />
+                <div className="flex items-center gap-1" role="group" aria-label="Cantidad de dados">
+                  <span className="text-[11px] text-dnd-ink-muted font-dnd-title">Dados:</span>
+                  <button
+                    type="button"
+                    aria-label="Quitar un dado"
+                    disabled={tacticalDiceCount <= 1}
+                    onClick={() => setTacticalDiceCount(c => Math.max(1, c - 1))}
+                    className="w-8 h-8 rounded-sm bg-dnd-parchment-contrast border border-dnd-border-antique text-dnd-ink font-bold disabled:opacity-30 cursor-pointer"
+                  >−</button>
+                  <span className="w-6 text-center font-dnd-title text-sm text-dnd-crimson font-bold" aria-live="polite">{tacticalDiceCount}</span>
+                  <button
+                    type="button"
+                    aria-label="Añadir un dado"
+                    disabled={tacticalDiceCount >= MAX_DICE_PER_ROLL}
+                    onClick={() => setTacticalDiceCount(c => Math.min(MAX_DICE_PER_ROLL, c + 1))}
+                    className="w-8 h-8 rounded-sm bg-dnd-parchment-contrast border border-dnd-border-antique text-dnd-ink font-bold disabled:opacity-30 cursor-pointer"
+                  >+</button>
+                </div>
                 <div className="flex items-center gap-1">
-                  <span className="text-[10px] text-dnd-ink-muted font-dnd-title">Mod:</span>
+                  <span className="text-[11px] text-dnd-ink-muted font-dnd-title">Mod:</span>
                   <input
                     type="number"
                     value={tacticalModifier}
                     onChange={(e) => setTacticalModifier(parseInt(e.target.value, 10) || 0)}
-                    className="w-12 px-1.5 py-1 rounded bg-dnd-parchment-contrast border border-dnd-border-antique text-center font-dnd-title text-xs text-dnd-crimson focus:outline-none focus:border-dnd-gold"
+                    className="w-14 px-1.5 py-1 rounded-sm bg-dnd-parchment-contrast border border-dnd-border-antique text-center font-dnd-title text-xs text-dnd-crimson font-bold focus:outline-none focus:border-dnd-gold"
                   />
                 </div>
               </div>
             </div>
 
-            {/* Botones de acción del tirador táctico */}
-            <div className="grid grid-cols-2 gap-2 pt-1 border-t border-dnd-border-antique/50">
+            {/* Fila 2: Botones de Acción */}
+            <div className="pt-1 border-t border-dnd-border-antique/50 space-y-2">
               <button
                 type="button"
                 onClick={handleRollTacticalDigital}
-                className="py-1.5 px-3 rounded-sm bg-dnd-parchment-contrast hover:bg-dnd-parchment border border-dnd-border-antique hover:border-dnd-gold text-dnd-crimson text-xs font-dnd-title font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition shadow-xs"
+                className="w-full py-2.5 px-3 rounded-sm bg-dnd-crimson hover:bg-dnd-crimson-hover text-white text-xs font-dnd-title font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-sm cursor-pointer"
               >
-                <Dices className="w-3.5 h-3.5 text-dnd-gold" />
-                <span>Tirar 1d{tacticalDieType} Digital</span>
+                <Dices className="w-4 h-4" />
+                <span>Tirar {tacticalDiceCount}d{tacticalDieType}{tacticalModifier !== 0 ? ` ${formatModifier(tacticalModifier)}` : ''}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setShowTacticalPhysicalEntry(!showTacticalPhysicalEntry)}
-                className={`py-1.5 px-3 rounded-sm border text-xs font-dnd-title font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition shadow-xs ${
-                  showTacticalPhysicalEntry
-                    ? 'bg-dnd-gold/20 border-dnd-gold text-dnd-gold shadow-sm'
-                    : 'bg-dnd-parchment-contrast hover:bg-dnd-parchment border-dnd-border-antique text-dnd-ink'
-                }`}
-              >
-                <span>🎲 Tiré 1d{tacticalDieType} en Mesa</span>
-              </button>
+              <InlineRollBadge sourceId={FREE_DICE_SOURCE_ID} showTitle />
             </div>
-
-            {/* Botonera de dados físicos tácticos */}
-            {showTacticalPhysicalEntry && (
-              <div className="p-2.5 rounded-sm bg-dnd-parchment border-2 border-dnd-gold space-y-1.5 animate-in fade-in shadow-md">
-                <span className="text-[10px] font-dnd-title font-bold text-dnd-crimson uppercase tracking-wide block">
-                  Selecciona el resultado de tu 1d{tacticalDieType} en mesa:
-                </span>
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {Array.from({ length: tacticalDieType }, (_, i) => i + 1).map(num => (
-                    <button
-                      key={num}
-                      type="button"
-                      onClick={() => handleRegisterTacticalPhysical(num)}
-                      className="w-8 h-8 rounded-md bg-dnd-parchment-contrast hover:bg-dnd-crimson hover:text-white border border-dnd-border-antique text-dnd-ink text-xs font-dnd-title font-bold transition flex items-center justify-center"
-                    >
-                      {num}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* 3. Ranuras de Conjuro Interactivas */}
-      {Object.keys(spellSlots).length > 0 && (
-        <div className="p-4 sm:p-5 rounded-sm bg-dnd-parchment text-dnd-ink border-2 border-dnd-border-antique dnd-notched space-y-4 shadow-md">
-          <div className="flex items-center justify-between border-b border-dnd-border-antique/80 pb-2">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-dnd-gold" />
-              <h3 className="font-dnd-title font-bold text-sm text-dnd-crimson tracking-wide uppercase">
-                Ranuras de Conjuro en Combate
-              </h3>
-            </div>
-            <span className="text-xs text-dnd-ink-muted font-dnd-title">Gastar / Recuperar con 1 clic</span>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {Object.entries(spellSlots).map(([lvl, pool]) => {
-              const total = pool.total || 0;
-              const used = pool.used || 0;
-              const available = Math.max(0, total - used);
-
-              return (
-                <div
-                  key={lvl}
-                  className="p-3 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique space-y-2 text-center"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-dnd-title font-bold text-dnd-crimson uppercase">
-                      Nivel {lvl}
-                    </span>
-                    <span className="font-dnd-title text-xs text-dnd-ink-muted font-bold">
-                      {available} / {total}
-                    </span>
-                  </div>
-
-                  {/* Círculos interactivos de ranura */}
-                  <div className="flex items-center justify-center gap-1.5 pt-1">
-                    {Array.from({ length: total }).map((_, idx) => {
-                      const isSlotUsed = idx < used;
-                      return (
-                        <button
-                          key={idx}
-                          type="button"
-                          disabled={readOnly}
-                          onClick={() => {
-                            if (isSlotUsed) {
-                              onUpdateSpellSlot?.(lvl, used - 1);
-                            } else {
-                              onUpdateSpellSlot?.(lvl, used + 1);
-                            }
-                          }}
-                          className={`w-5 h-5 rounded-full border-2 transition flex items-center justify-center ${
-                            isSlotUsed
-                              ? 'bg-dnd-parchment-contrast border-dnd-border-antique text-dnd-ink-muted'
-                              : 'bg-dnd-crimson border-dnd-crimson-hover text-white shadow-xs'
-                          }`}
-                          title={isSlotUsed ? `Recuperar ranura Nivel ${lvl}` : `Gastar ranura Nivel ${lvl}`}
-                        >
-                          {!isSlotUsed && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
           </div>
         </div>
       )}
 
-      {/* 4. Economía de Acciones Oficial (4 Secciones Reactivas: Principal, Adicional, Reacción, Interacción Entorno) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start w-full">
-        {/* Columna 1: Acción Principal */}
-        <div className={`p-4 rounded-sm bg-dnd-parchment text-dnd-ink border-2 space-y-3 dnd-notched shadow-md transition ${
+      {/* 3. BARRA COMPACTA DE RECURSOS DE COMBATE Y MAGIA */}
+      {combatResources.hasAnyResources && (
+        <div className="p-3 sm:p-4 rounded-sm bg-dnd-parchment text-dnd-ink border-2 border-dnd-border-antique dnd-notched space-y-3 shadow-sm">
+          <div className="flex items-center justify-between border-b border-dnd-border-antique/70 pb-1.5">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-dnd-gold shrink-0" />
+              <h3 className="font-dnd-title font-bold text-xs sm:text-sm text-dnd-crimson tracking-wider uppercase">
+                Reservas de Combate
+              </h3>
+            </div>
+            <span className="text-[11px] text-dnd-ink-muted font-dnd-title hidden sm:inline">
+              Ranuras y Poderes • Toca un círculo para gastar o recuperar
+            </span>
+          </div>
+
+          {/* Grupo 1: Ranuras de Conjuro Estándar y Magia de Pacto agrupadas por nivel */}
+          {(combatResources.hasStandardSpellSlots || (combatResources.hasPactMagic && combatResources.pactMagic)) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Ranuras estándar (Niveles 1-9) */}
+              {combatResources.standardSpellSlots.map(slot => {
+                const isExhausted = slot.remaining === 0;
+                return (
+                  <div
+                    key={slot.level}
+                    className={`inline-flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-sm border transition text-xs font-dnd-title shadow-2xs ${
+                      isExhausted
+                        ? 'bg-dnd-parchment-contrast/70 border-dnd-border-antique/60 text-dnd-ink-muted'
+                        : 'bg-dnd-parchment-dark border-dnd-border-antique text-dnd-ink'
+                    }`}
+                  >
+                    <Moon className={`w-3.5 h-3.5 shrink-0 ${isExhausted ? 'text-dnd-ink-muted' : 'text-dnd-crimson'}`} />
+                    <span className={`font-bold ${isExhausted ? 'text-dnd-ink-muted' : 'text-dnd-crimson'}`}>
+                      Nv {slot.level}
+                    </span>
+                    <ResourcePips
+                      total={slot.total}
+                      used={slot.used}
+                      variant="slot"
+                      readOnly={readOnly}
+                      label={`Ranuras de Nivel ${slot.level}`}
+                      onChange={(n) => onUpdateSpellSlot?.(String(slot.level), n)}
+                    />
+
+                    <InfoPopover
+                      title={`Ranura de Conjuro Nivel ${slot.level}`}
+                      description={slot.description || `Ranura de conjuro de nivel ${slot.level} para lanzar conjuros conocidos o preparados. Se recupera tras completar un descanso largo.`}
+                      recharge="Descanso Largo"
+                      cost="1 Ranura"
+                      badge={`Nivel ${slot.level}`}
+                    />
+                  </div>
+                );
+              })}
+
+              {/* Ranuras de Pacto de Brujo */}
+              {combatResources.hasPactMagic && combatResources.pactMagic && (() => {
+                const pact = combatResources.pactMagic;
+                const isExhausted = pact.remaining === 0;
+                return (
+                  <div
+                    className={`inline-flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-sm border-2 transition text-xs font-dnd-title shadow-2xs ${
+                      isExhausted
+                        ? 'bg-purple-950/10 border-purple-900/30 text-dnd-ink-muted'
+                        : 'bg-purple-50 dark:bg-purple-950/40 border-purple-700/60 text-purple-900 dark:text-purple-200'
+                    }`}
+                  >
+                    <Sun className="w-3.5 h-3.5 text-dnd-gold shrink-0" />
+                    <span className="font-bold text-purple-700 dark:text-purple-300">
+                      Pacto Nv {pact.slotLevel}
+                    </span>
+                    <ResourcePips
+                      total={pact.total}
+                      used={pact.used}
+                      variant="pact"
+                      readOnly={readOnly}
+                      label={`Ranuras de Pacto Nivel ${pact.slotLevel}`}
+                      onChange={(n) => {
+                        onUpdateSpellSlot?.('pact', n);
+                        onUpdateResource?.('pact_magic', n);
+                      }}
+                    />
+
+                    <InfoPopover
+                      title={`Magia de Pacto (Nivel ${pact.slotLevel})`}
+                      description={pact.description || `Ranuras de Magia de Pacto de Brujo que se lanzan siempre a su nivel máximo (${pact.slotLevel}). Se recuperan por completo al finalizar un Descanso Corto o Largo.`}
+                      recharge="Descanso Corto"
+                      cost={`1 Ranura (Nv. ${pact.slotLevel})`}
+                      badge="Brujo"
+                    />
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          {/* Separador de línea fina entre ranuras y poderes tácticos */}
+          {(combatResources.hasStandardSpellSlots || combatResources.hasPactMagic) && combatResources.hasSpecificClassResources && (
+            <div className="border-t border-dnd-border-antique/60" />
+          )}
+
+          {/* Grupo 2: Poderes Tácticos y Reservas de Clase */}
+          {combatResources.hasSpecificClassResources && (
+            <div className="flex flex-wrap items-center gap-2">
+              {combatResources.classResources.map(res => {
+                const isExhausted = res.remaining === 0;
+                const isShortRest = res.recharge === 'short_rest';
+                return (
+                  <div
+                    key={res.id}
+                    className={`inline-flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-sm border transition text-xs font-dnd-title shadow-2xs ${
+                      isExhausted
+                        ? 'bg-dnd-parchment-contrast/70 border-dnd-border-antique/60 text-dnd-ink-muted'
+                        : 'bg-dnd-parchment-dark border-dnd-border-antique text-dnd-ink hover:border-dnd-gold'
+                    }`}
+                  >
+                    {isShortRest ? (
+                      <Sun className="w-3.5 h-3.5 text-dnd-gold shrink-0" />
+                    ) : (
+                      <Moon className="w-3.5 h-3.5 text-dnd-crimson shrink-0" />
+                    )}
+                    <span className={`font-bold ${isExhausted ? 'text-dnd-ink-muted' : 'text-dnd-crimson'}`}>
+                      {res.name}
+                    </span>
+                    <ResourcePips
+                      total={res.max}
+                      used={res.used}
+                      variant="class"
+                      readOnly={readOnly}
+                      label={res.name}
+                      onChange={(n) => onUpdateResource?.(res.id, n)}
+                    />
+
+                    <InfoPopover
+                      title={res.name}
+                      description={res.description || res.notes}
+                      recharge={isShortRest ? 'Descanso Corto' : 'Descanso Largo'}
+                      actionType={res.actionType ? (res.actionType === 'bonus_action' ? 'Acción Adicional' : res.actionType === 'reaction' ? 'Reacción' : 'Acción') : undefined}
+                      cost="1 Uso"
+                      badge={res.className}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 4. ECONOMÍA DE ACCIONES DE COMBATE (3 Filas Únicas de Ancho Completo + Interacción Libre) */}
+      <div className="space-y-6">
+        {/* FILA 1: ACCIÓN PRINCIPAL (Completa con Armas, Opciones, Cargas y Conjuros) */}
+        <div className={`p-4 sm:p-5 rounded-sm bg-dnd-parchment text-dnd-ink border-2 space-y-4 dnd-notched shadow-md transition ${
           isActionBlocked ? 'opacity-40 border-dnd-crimson' : 'border-dnd-border-antique'
         }`}>
-          <div className="flex items-center justify-between border-b border-dnd-border-antique/80 pb-2">
-            <span className="font-dnd-title font-bold text-xs uppercase tracking-wider text-dnd-crimson">
-              Acción Principal
-            </span>
+          <div className="flex items-center justify-between border-b-2 border-dnd-crimson/30 pb-2">
+            <div className="flex items-center gap-2">
+              <Swords className="w-5 h-5 text-dnd-crimson" />
+              <h3 className="font-dnd-title font-black text-sm text-dnd-crimson uppercase tracking-wider">
+                1. Acción Principal
+              </h3>
+            </div>
             {isActionBlocked ? (
               <span className="text-[10px] text-dnd-crimson font-dnd-title font-bold flex items-center gap-0.5">
                 <Lock className="w-3 h-3" /> Bloqueado
               </span>
             ) : (
-              <span className="text-[10px] text-[#15803d] font-dnd-title font-bold">1 / turno</span>
+              <span className="px-2 py-0.5 rounded-sm bg-dnd-crimson text-white text-[10px] font-dnd-title font-bold uppercase tracking-wider">
+                1 / turno
+              </span>
             )}
           </div>
 
           {isActionBlocked && (
-            <p className="text-[11px] text-dnd-crimson font-dnd-body font-semibold">
+            <p className="text-xs text-dnd-crimson font-dnd-body font-semibold">
               Bloqueado por: {availability?.action.blockedBy.join(', ')}
             </p>
           )}
 
-          <ul className="space-y-1.5 text-xs text-dnd-ink font-dnd-body">
-            <li className="p-2 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique flex items-center justify-between">
-              <span>Atacar con armas / Desarmado</span>
-              <span className="text-[10px] text-dnd-ink-muted font-dnd-title font-semibold">1-2 ataques</span>
-            </li>
-            <li className="p-2 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique flex items-center justify-between">
-              <span>Agarrar / Empujar</span>
-              <span className="text-[10px] text-dnd-crimson font-dnd-title font-bold">CD {grappleDc}</span>
-            </li>
-            <li className="p-2 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique flex items-center justify-between">
-              <span>Correr / Destrabarse</span>
-              <span className="text-[10px] text-dnd-ink-muted font-dnd-title font-semibold">+Velocidad</span>
-            </li>
-            <li className="p-2 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique flex items-center justify-between">
-              <span>Esquivar / Ayudar</span>
-              <span className="text-[10px] text-dnd-ink-muted font-dnd-title font-semibold">Ventaja / Desv.</span>
-            </li>
-          </ul>
-
-          {/* Subsección Reactiva: Conjuros de 1 Acción y Trucos Listos */}
-          <div className="pt-2 border-t border-dnd-border-antique/80 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-dnd-title font-bold uppercase tracking-wider text-dnd-crimson">
-                ✨ Conjuros de 1 Acción ({actionSpells.length})
+          {/* Subsección 1A: Ataques con Armas Equipadas y Ataque Desarmado */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between border-b border-dnd-border-antique/60 pb-1">
+              <span className="text-xs font-dnd-title font-bold text-dnd-crimson uppercase tracking-wide flex items-center gap-1.5">
+                <Swords className="w-3.5 h-3.5 text-dnd-gold" />
+                Armas Equipadas y Ataques de Combate ({equippedWeapons.length + 1})
               </span>
-              <span className="text-[9px] text-dnd-ink-muted font-dnd-title">Listos</span>
+              <span className="text-[11px] font-dnd-title text-dnd-ink-muted">
+                Agarre CD: <strong className="text-dnd-crimson">{grappleDc}</strong>
+              </span>
             </div>
 
-            <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
-              {actionSpells.map(renderSpellCard)}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {equippedWeapons.map((wpn, idx) => renderWeaponCard(wpn, idx, 'action'))}
+
+              {/* Ataque Desarmado Dinámico (Artes Marciales vs Estándar) */}
+              {(() => {
+                const effectiveUnarmedAtk = (isMonk && isMartialArtsAvailable ? dexMod + pb : strMod + pb) - exhaustion * 2;
+                const unarmedDamageFormula = isMonk && isMartialArtsAvailable
+                  ? `1d6${dexMod !== 0 ? formatModifier(dexMod) : ''} contundente`
+                  : `${Math.max(1, 1 + strMod)} contundente`;
+                const unarmedTitle = isMonk && isMartialArtsAvailable
+                  ? 'Ataque Desarmado (Artes Marciales)'
+                  : 'Ataque Desarmado';
+                const unarmedSubtitle = isMonk && isMartialArtsAvailable
+                  ? 'Monje sin armadura · Usa Destreza · Habilita golpe adicional'
+                  : isMonk
+                    ? '⚠️ Artes Marciales desactivadas por armadura (usa Fuerza)'
+                    : 'Ataque básico sin armas';
+
+                return (
+                  <AttackCard
+                    key="action-unarmed"
+                    sourceId="weapon-action-unarmed"
+                    title={unarmedTitle}
+                    subtitle={unarmedSubtitle}
+                    popoverTitle={unarmedTitle}
+                    popoverDescription={
+                      isMonk && isMartialArtsAvailable
+                        ? 'Artes Marciales (Monje): Puedes usar Destreza en lugar de Fuerza para las tiradas de ataque y daño de tus ataques desarmados. Tras realizar la acción de Atacar con un ataque desarmado o arma de monje, puedes realizar 1 ataque desarmado adicional como Acción Adicional.'
+                        : 'Ataque Desarmado básico: Daño contundente igual a 1 + modificador de Fuerza. Si eres monje sin armadura, puedes usar tu dado de artes marciales y Destreza.'
+                    }
+                    popoverActionType="1 Acción"
+                    popoverBadge={isMonk && isMartialArtsAvailable ? 'Artes Marciales' : 'Básico'}
+                    effectiveAttackBonus={effectiveUnarmedAtk}
+                    baseDamageFormula={unarmedDamageFormula}
+                    proficiencyBadge={{
+                      isProficient: true,
+                      proficiencyBonus: pb,
+                      reason: 'Todo personaje es competente con sus ataques desarmados (SRD 5.2.1).'
+                    }}
+                    onHitNote={
+                      isMonk && isMartialArtsAvailable
+                        ? '🥋 Artes Marciales: Tras este ataque, asesta 1 golpe desarmado gratis de Acción Adicional.'
+                        : undefined
+                    }
+                    rollTitle={unarmedTitle}
+                    rollSubtitle={unarmedSubtitle}
+                    readOnly={readOnly}
+                    hasInspiration={hasInspiration}
+                    hasDisadvantage={hasDisadvantage}
+                  />
+                );
+              })()}
             </div>
           </div>
+
+          {/* Subsección 1B: Opciones Tácticas Universales */}
+          <div className="space-y-2 pt-2 border-t border-dnd-border-antique/60">
+            <span className="text-xs font-dnd-title font-bold text-dnd-crimson uppercase tracking-wide block">
+              🛡️ Opciones Tácticas Universales de la Acción
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+              <div className="p-2.5 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique flex items-center justify-between gap-2 shadow-2xs">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <strong className="font-dnd-title text-dnd-crimson text-xs block truncate">Destrabarse (Disengage)</strong>
+                  <InfoPopover
+                    title="Destrabarse (Disengage)"
+                    description="Si realizas la acción de Destrabarse, tu movimiento no provoca ataques de oportunidad durante el resto del turno actual."
+                    actionType="1 Acción"
+                    badge="Regla Básica SRD"
+                  />
+                </div>
+                <span className="text-[10px] text-dnd-gold font-dnd-title font-bold shrink-0">1 Acción</span>
+              </div>
+              <div className="p-2.5 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique flex items-center justify-between gap-2 shadow-2xs">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <strong className="font-dnd-title text-dnd-crimson text-xs block truncate">Correr (Dash)</strong>
+                  <InfoPopover
+                    title="Correr (Dash)"
+                    description="Si realizas la acción de Correr, ganas movimiento adicional para el turno actual equivalente a tu velocidad actual, calculando cualquier modificador aplicable."
+                    actionType="1 Acción"
+                    badge="Regla Básica SRD"
+                  />
+                </div>
+                <span className="text-[10px] text-dnd-gold font-dnd-title font-bold shrink-0">1 Acción</span>
+              </div>
+              <div className="p-2.5 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique flex items-center justify-between gap-2 shadow-2xs">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <strong className="font-dnd-title text-dnd-crimson text-xs block truncate">Esquivar (Dodge)</strong>
+                  <InfoPopover
+                    title="Esquivar (Dodge)"
+                    description="Te concentras enteramente en esquivar ataques. Hasta el comienzo de tu siguiente turno, cualquier tirada de ataque realizada contra ti tiene desventaja si puedes ver al atacante, y realizas las tiradas de salvación de Destreza con ventaja."
+                    actionType="1 Acción"
+                    badge="Regla Básica SRD"
+                  />
+                </div>
+                <span className="text-[10px] text-dnd-gold font-dnd-title font-bold shrink-0">1 Acción</span>
+              </div>
+              <div className="p-2.5 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique flex items-center justify-between gap-2 shadow-2xs">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <strong className="font-dnd-title text-dnd-crimson text-xs block truncate">Ayudar / Ocultarse</strong>
+                  <InfoPopover
+                    title="Ayudar / Ocultarse"
+                    description="Ayudar: Prestas tu ayuda a un aliado para realizar una tarea o distraer a un enemigo en combate, otorgándole ventaja en su siguiente tirada.&#10;&#10;Ocultarse: Realizas una prueba de Destreza (Sigilo) para volverte oculto si dispones de cobertura o estás fuera de la vista de los enemigos."
+                    actionType="1 Acción"
+                    badge="Regla Básica SRD"
+                  />
+                </div>
+                <span className="text-[10px] text-dnd-gold font-dnd-title font-bold shrink-0">1 Acción</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Subsección 1C: Habilidades de Clase y Objetos Mágicos con Cargas (1 Acción) */}
+          {(tacticalActions.actions.filter(a => !a.id.startsWith('universal-')).length > 0 || chargedItems.length > 0) && (
+            <div className="space-y-2 pt-2 border-t border-dnd-border-antique/60">
+              <span className="text-xs font-dnd-title font-bold text-purple-700 dark:text-purple-400 uppercase tracking-wide block">
+                🔮 Habilidades de Clase y Objetos con Cargas (1 Acción)
+              </span>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {/* Habilidades de clase de acción */}
+                {tacticalActions.actions.filter(a => !a.id.startsWith('universal-')).map(action => (
+                  <div
+                    key={action.id}
+                    className="p-2.5 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique flex items-center justify-between gap-2 shadow-2xs"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-dnd-title font-bold text-xs text-dnd-crimson truncate">
+                        {action.name}
+                      </span>
+                      <InfoPopover
+                        title={action.name}
+                        description={action.description}
+                        actionType="1 Acción"
+                        cost={action.cost}
+                        badge={action.source}
+                      />
+                    </div>
+                    {action.cost && (
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-dnd-parchment-contrast border border-dnd-border-antique font-bold shrink-0">
+                        {action.cost}
+                      </span>
+                    )}
+                  </div>
+                ))}
+
+                {/* Objetos con cargas */}
+                {chargedItems.map(item => {
+                  const currentCharges = item.charges ?? item.maxCharges ?? 0;
+                  const isDepleted = currentCharges <= 0;
+                  return (
+                    <div
+                      key={item.slug}
+                      className="p-2.5 rounded-sm bg-dnd-parchment-contrast border border-dnd-border-antique flex items-center justify-between gap-2 text-xs shadow-2xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-dnd-title font-bold text-dnd-ink truncate">
+                            {item.name}
+                          </span>
+                          <InfoPopover
+                            title={item.name}
+                            description={item.notes || 'Objeto mágico que alberga cargas activables en combate.'}
+                            actionType="1 Acción"
+                            cost="1 Carga"
+                            recharge={item.rechargeRule}
+                            badge={`Cargas: ${currentCharges}/${item.maxCharges}`}
+                          />
+                        </div>
+                        <span className="text-[10px] text-dnd-ink-muted">
+                          Cargas: <strong className="text-purple-700 font-bold">{currentCharges} / {item.maxCharges}</strong>
+                          {item.rechargeRule ? ` • ${item.rechargeRule}` : ''}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={readOnly || isDepleted}
+                        onClick={() => setConfirmItemModal({
+                          type: 'charge',
+                          item,
+                          actionLabel: 'Gastar Carga (-1)',
+                          onConfirm: () => onUpdateItemCharges?.(item.slug, -1)
+                        })}
+                        className="px-2.5 py-1 rounded text-[10px] font-dnd-title font-bold bg-purple-700 text-white hover:bg-purple-800 transition disabled:opacity-40 shrink-0 cursor-pointer"
+                      >
+                        Gastar Carga
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Subsección 1D: Conjuros de 1 Acción y Trucos Listos */}
+          {actionSpells.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-dnd-border-antique/60">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-dnd-title font-bold text-dnd-crimson uppercase tracking-wide flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-dnd-gold" />
+                  Conjuros de 1 Acción y Trucos Preparados ({actionSpells.length})
+                </span>
+                <span className="text-[10px] text-dnd-ink-muted font-dnd-title">Listos para Combate</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-96 overflow-y-auto pr-1">
+                {actionSpells.map(renderSpellCard)}
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* Columna 2: Acción Adicional */}
-        <div className={`p-4 rounded-sm bg-dnd-parchment text-dnd-ink border-2 space-y-3 dnd-notched shadow-md transition ${
+        {/* FILA 2: ACCIÓN ADICIONAL (Bonus Action) */}
+        <div className={`p-4 sm:p-5 rounded-sm bg-dnd-parchment text-dnd-ink border-2 space-y-4 dnd-notched shadow-md transition ${
           isBonusActionBlocked ? 'opacity-40 border-dnd-crimson' : 'border-dnd-border-antique'
         }`}>
-          <div className="flex items-center justify-between border-b border-dnd-border-antique/80 pb-2">
-            <span className="font-dnd-title font-bold text-xs uppercase tracking-wider text-dnd-crimson">
-              Acción Adicional
-            </span>
+          <div className="flex items-center justify-between border-b-2 border-dnd-gold/40 pb-2">
+            <div className="flex items-center gap-2">
+              <Zap className="w-5 h-5 text-dnd-gold" />
+              <h3 className="font-dnd-title font-black text-sm text-dnd-gold uppercase tracking-wider">
+                2. Acción Adicional (Bonus Action)
+              </h3>
+            </div>
             {isBonusActionBlocked ? (
               <span className="text-[10px] text-dnd-crimson font-dnd-title font-bold flex items-center gap-0.5">
                 <Lock className="w-3 h-3" /> Bloqueado
               </span>
             ) : (
-              <span className="text-[10px] text-dnd-gold font-dnd-title font-bold">1 / turno</span>
+              <span className="px-2 py-0.5 rounded-sm bg-dnd-gold text-dnd-ink text-[10px] font-dnd-title font-bold uppercase tracking-wider">
+                1 / turno
+              </span>
             )}
           </div>
 
-          <ul className="space-y-1.5 text-xs text-dnd-ink font-dnd-body">
-            <li className="p-2 rounded-sm bg-dnd-parchment-contrast border border-dnd-gold text-dnd-gold flex items-center justify-between">
-              <span className="flex items-center gap-1.5 font-dnd-title font-bold">
-                <Wine className="w-3.5 h-3.5 text-dnd-gold" /> Beber Poción
+          {/* Pociones y Consumibles (Regla Oficial D&D 5.5e: Beber poción como Acción Adicional) */}
+          <div className="p-3 rounded-sm bg-dnd-parchment-contrast border border-dnd-gold space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 font-dnd-title font-bold text-xs text-dnd-gold">
+                <Wine className="w-4 h-4 text-dnd-gold" /> Beber Poción o Consumible
               </span>
-              <span className="text-[10px] text-dnd-gold font-dnd-title font-bold">Regla 5.5e</span>
-            </li>
+              <span className="text-[10px] text-dnd-gold font-dnd-title font-bold uppercase">Regla D&D 5.5e</span>
+            </div>
+
+            {consumableItems.length === 0 ? (
+              <div className="p-2 rounded bg-dnd-parchment border border-dashed border-dnd-border-antique text-center space-y-1">
+                <p className="text-[11px] text-dnd-ink-muted font-dnd-body italic">
+                  Sin pociones ni elixires en el inventario.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-40 overflow-y-auto pr-0.5">
+                {consumableItems.map(item => (
+                  <div
+                    key={item.slug}
+                    className="p-1.5 rounded bg-dnd-parchment border border-dnd-border-antique flex items-center justify-between gap-2 shadow-2xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-dnd-title font-bold text-xs text-dnd-ink truncate">
+                          {item.name}
+                        </span>
+                        <InfoPopover
+                          title={item.name}
+                          description={item.notes || 'Poción o elixir consumible bebible como Acción Adicional (Regla D&D 5.5e).'}
+                          actionType="Acción Adicional"
+                          badge={`x${item.qty}`}
+                        />
+                      </div>
+                      <span className="text-[10px] text-dnd-ink-muted font-mono">
+                        Disponibles: <strong className="text-dnd-crimson font-bold">x{item.qty}</strong>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={readOnly || item.qty <= 0}
+                      onClick={() => setConfirmItemModal({
+                        type: 'consume',
+                        item,
+                        actionLabel: 'Beber Poción',
+                        onConfirm: () => onConsumeItem?.(item.slug)
+                      })}
+                      className="px-2.5 py-1 rounded text-[10px] font-dnd-title font-bold bg-dnd-gold text-dnd-ink hover:bg-amber-400 shadow-xs transition disabled:opacity-40 shrink-0 cursor-pointer"
+                    >
+                      Beber (1)
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Habilidades Tácticas de Acción Adicional (Artes Marciales, Ráfaga, Acción Astuta, etc.) */}
+          <div className="space-y-2">
+            <span className="text-xs font-dnd-title font-bold text-dnd-crimson uppercase tracking-wide block">
+              ⚡ Habilidades y Ataques Secundarios
+            </span>
 
             {isMonk && !isMartialArtsAvailable && (
-              <li className="p-2 rounded-sm bg-dnd-crimson-surface border border-dnd-crimson text-dnd-crimson">
-                <span className="font-dnd-title font-bold block text-[11px]">
-                  ⚠️ Artes Marciales Desactivadas
-                </span>
-                <span className="text-[10px]">
-                  Llevar armadura o escudo desactiva el golpe adicional y Ráfaga.
-                </span>
-              </li>
+              <div className="p-2 rounded-sm bg-dnd-crimson-surface border border-dnd-crimson text-dnd-crimson text-[11px]">
+                <strong>⚠️ Artes Marciales Desactivadas:</strong> Llevar armadura o escudo desactiva el golpe adicional y Ráfaga.
+              </div>
             )}
 
-            {tacticalActions.bonusActions.map(action => {
-              const variantClass =
-                action.highlightVariant === 'crimson'
-                  ? 'text-dnd-crimson'
-                  : action.highlightVariant === 'green'
-                    ? 'text-[#15803d]'
-                    : action.highlightVariant === 'gold'
-                      ? 'text-dnd-gold'
-                      : 'text-dnd-ink';
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs text-dnd-ink font-dnd-body">
+              {tacticalActions.bonusActions.map(action => {
+                const variantClass =
+                  action.highlightVariant === 'crimson'
+                    ? 'text-dnd-crimson'
+                    : action.highlightVariant === 'green'
+                      ? 'text-[#15803d]'
+                      : action.highlightVariant === 'gold'
+                        ? 'text-dnd-gold'
+                        : 'text-dnd-ink';
 
-              return (
-                <li
-                  key={action.id}
-                  className={`p-2 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique ${
-                    action.available === false ? 'opacity-50' : ''
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className={`font-dnd-title font-bold block ${variantClass}`}>
-                      {action.name}
-                    </span>
+                return (
+                  <div
+                    key={action.id}
+                    className={`p-2.5 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique flex items-center justify-between gap-2 shadow-2xs ${
+                      action.available === false ? 'opacity-50' : ''
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className={`font-dnd-title font-bold text-xs truncate ${variantClass}`}>
+                        {action.name}
+                      </span>
+                      <InfoPopover
+                        title={action.name}
+                        description={action.description}
+                        actionType="Acción Adicional"
+                        cost={action.cost}
+                        badge={action.source}
+                      />
+                    </div>
                     {action.cost && (
-                      <span className="text-[10px] text-dnd-ink-muted font-mono">{action.cost}</span>
+                      <span className="text-[10px] text-dnd-ink-muted font-mono px-1.5 py-0.5 rounded bg-dnd-parchment-contrast border border-dnd-border-antique shrink-0">
+                        {action.cost}
+                      </span>
                     )}
                   </div>
-                  <span className="text-[11px] text-dnd-ink-muted">{action.description}</span>
-                </li>
-              );
-            })}
-          </ul>
+                );
+              })}
+            </div>
+          </div>
 
-          {/* Subsección Reactiva: Conjuros Rápidos Preparados */}
+          {/* Conjuros Rápidos Preparados */}
           {bonusActionSpells.length > 0 && (
-            <div className="pt-2 border-t border-dnd-border-antique/80 space-y-2">
+            <div className="space-y-2 pt-2 border-t border-dnd-border-antique/60">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-dnd-title font-bold uppercase tracking-wider text-dnd-gold">
-                  ⚡ Conjuros Rápidos ({bonusActionSpells.length})
+                <span className="text-xs font-dnd-title font-bold text-dnd-gold uppercase tracking-wide flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-dnd-gold" />
+                  Conjuros Rápidos ({bonusActionSpells.length})
                 </span>
-                <span className="text-[9px] text-dnd-ink-muted font-dnd-title">1 Acción Adicional</span>
+                <span className="text-[10px] text-dnd-ink-muted font-dnd-title">1 Acción Adicional</span>
               </div>
 
-              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-60 overflow-y-auto pr-1">
                 {bonusActionSpells.map(renderSpellCard)}
               </div>
             </div>
           )}
         </div>
 
-        {/* Columna 3: Reacción */}
-        <div className={`p-4 rounded-sm bg-dnd-parchment text-dnd-ink border-2 space-y-3 dnd-notched shadow-md transition ${
+        {/* FILA 3: REACCIÓN */}
+        <div className={`p-4 sm:p-5 rounded-sm bg-dnd-parchment text-dnd-ink border-2 space-y-4 dnd-notched shadow-md transition ${
           isReactionBlocked ? 'opacity-40 border-dnd-crimson' : 'border-dnd-border-antique'
         }`}>
-          <div className="flex items-center justify-between border-b border-dnd-border-antique/80 pb-2">
-            <span className="font-dnd-title font-bold text-xs uppercase tracking-wider text-dnd-crimson">
-              Reacción
-            </span>
+          <div className="flex items-center justify-between border-b-2 border-dnd-terracotta/40 pb-2">
+            <div className="flex items-center gap-2">
+              <Shield className="w-5 h-5 text-dnd-terracotta" />
+              <h3 className="font-dnd-title font-black text-sm text-dnd-terracotta uppercase tracking-wider">
+                3. Reacción
+              </h3>
+            </div>
             {isReactionBlocked ? (
               <span className="text-[10px] text-dnd-crimson font-dnd-title font-bold flex items-center gap-0.5">
                 <Lock className="w-3 h-3" /> Bloqueado
               </span>
             ) : (
-              <span className="text-[10px] text-dnd-terracotta font-dnd-title font-bold">1 / ronda</span>
+              <span className="px-2 py-0.5 rounded-sm bg-dnd-terracotta text-white text-[10px] font-dnd-title font-bold uppercase tracking-wider">
+                1 / ronda
+              </span>
             )}
           </div>
 
-          {isReactionBlocked && (
-            <p className="text-[11px] text-dnd-crimson font-dnd-body font-semibold">
-              Bloqueado por: {availability?.reaction.blockedBy.join(', ')}
-            </p>
-          )}
+          {/* Ataque de Oportunidad con Armas Equipadas */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                <Swords className="w-3.5 h-3.5 text-dnd-gold" />
+                <span className="text-xs font-dnd-title font-bold text-dnd-crimson uppercase tracking-wide">
+                  Ataques de Oportunidad (Cuerpo a Cuerpo)
+                </span>
+                <InfoPopover
+                  title="Ataque de Oportunidad"
+                  description="Puedes realizar un Ataque de Oportunidad cuando una criatura hostil que puedes ver sale de tu alcance. Debes usar tu reacción para asestar un ataque cuerpo a cuerpo contra esa criatura, interrumpiendo su movimiento justo antes de que abandone tu alcance."
+                  actionType="Reacción"
+                  badge="Regla Básica SRD"
+                />
+              </div>
+              <span className="text-[10px] text-dnd-ink-muted font-dnd-title">Cuando el enemigo huye</span>
+            </div>
 
-          <ul className="space-y-1.5 text-xs text-dnd-ink font-dnd-body">
-            {tacticalActions.reactions.map(action => {
-              const variantClass =
-                action.highlightVariant === 'crimson'
-                  ? 'text-dnd-crimson'
-                  : action.highlightVariant === 'green'
-                    ? 'text-[#15803d]'
-                    : action.highlightVariant === 'gold'
-                      ? 'text-dnd-gold'
-                      : 'text-dnd-ink';
+            {equippedMeleeWeapons.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {equippedMeleeWeapons.map((wpn, idx) => renderWeaponCard(wpn, idx, 'reaction'))}
+              </div>
+            ) : (
+              <p className="text-xs text-dnd-ink-muted font-dnd-body italic p-2 bg-dnd-parchment-dark rounded border border-dnd-border-antique">
+                Sin arma cuerpo a cuerpo equipada: puedes asestar un Ataque Desarmado de Oportunidad.
+              </p>
+            )}
+          </div>
 
-              return (
-                <li
-                  key={action.id}
-                  className={`p-2 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique ${
-                    action.available === false ? 'opacity-50' : ''
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className={`font-dnd-title font-bold block ${variantClass}`}>
-                      {action.name}
-                    </span>
+          {/* Reacciones de Clase y Tácticas */}
+          <div className="space-y-2 pt-2 border-t border-dnd-border-antique/60">
+            <span className="text-xs font-dnd-title font-bold text-dnd-crimson uppercase tracking-wide block">
+              🛡️ Reacciones de Clase y Rasgos Activos
+            </span>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs text-dnd-ink font-dnd-body">
+              {tacticalActions.reactions.map(action => {
+                const variantClass =
+                  action.highlightVariant === 'crimson'
+                    ? 'text-dnd-crimson'
+                    : action.highlightVariant === 'green'
+                      ? 'text-[#15803d]'
+                      : action.highlightVariant === 'gold'
+                        ? 'text-dnd-gold'
+                        : 'text-dnd-ink';
+
+                return (
+                  <div
+                    key={action.id}
+                    className={`p-2.5 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique flex items-center justify-between gap-2 shadow-2xs ${
+                      action.available === false ? 'opacity-50' : ''
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className={`font-dnd-title font-bold text-xs truncate ${variantClass}`}>
+                        {action.name}
+                      </span>
+                      <InfoPopover
+                        title={action.name}
+                        description={action.description}
+                        actionType="Reacción"
+                        cost={action.cost}
+                        badge={action.source}
+                      />
+                    </div>
                     {action.cost && (
-                      <span className="text-[10px] text-dnd-ink-muted font-mono">{action.cost}</span>
+                      <span className="text-[10px] text-dnd-ink-muted font-mono px-1.5 py-0.5 rounded bg-dnd-parchment-contrast border border-dnd-border-antique shrink-0">
+                        {action.cost}
+                      </span>
                     )}
                   </div>
-                  <span className="text-[11px] text-dnd-ink-muted">{action.description}</span>
-                </li>
-              );
-            })}
-          </ul>
+                );
+              })}
+            </div>
+          </div>
 
-          {/* Subsección Reactiva: Conjuros de Reacción Preparados */}
+          {/* Conjuros de Reacción Preparados */}
           {reactionSpells.length > 0 && (
-            <div className="pt-2 border-t border-dnd-border-antique/80 space-y-2">
+            <div className="space-y-2 pt-2 border-t border-dnd-border-antique/60">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-dnd-title font-bold uppercase tracking-wider text-dnd-terracotta">
-                  🛡️ Reacciones Mágicas ({reactionSpells.length})
+                <span className="text-xs font-dnd-title font-bold text-dnd-terracotta uppercase tracking-wide flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-dnd-gold" />
+                  Conjuros de Reacción ({reactionSpells.length})
                 </span>
-                <span className="text-[9px] text-dnd-ink-muted font-dnd-title">1 Reacción</span>
+                <span className="text-[10px] text-dnd-ink-muted font-dnd-title">1 Reacción</span>
               </div>
 
-              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-60 overflow-y-auto pr-1">
                 {reactionSpells.map(renderSpellCard)}
               </div>
             </div>
           )}
         </div>
 
-        {/* Columna 4: Interacción con Objetos */}
-        <div className="p-4 rounded-sm bg-dnd-parchment text-dnd-ink border-2 border-dnd-border-antique space-y-3 dnd-notched shadow-md">
-          <div className="flex items-center justify-between border-b border-dnd-border-antique/80 pb-2">
-            <span className="font-dnd-title font-bold text-xs uppercase tracking-wider text-dnd-crimson">
-              Interacción Entorno
+        {/* FILA 4: INTERACCIÓN CON EL ENTORNO (Free Object Interaction) */}
+        <div className="p-4 sm:p-5 rounded-sm bg-dnd-parchment text-dnd-ink border-2 border-dnd-border-antique space-y-3 dnd-notched shadow-md">
+          <div className="flex items-center justify-between border-b-2 border-dnd-border-antique/80 pb-2">
+            <div className="flex items-center gap-2">
+              <Backpack className="w-5 h-5 text-dnd-gold" />
+              <h3 className="font-dnd-title font-black text-sm text-dnd-crimson uppercase tracking-wider">
+                4. Interacción con el Entorno
+              </h3>
+            </div>
+            <span className="px-2 py-0.5 rounded-sm bg-dnd-parchment-contrast border border-dnd-border-antique text-[10px] text-dnd-ink font-dnd-title font-bold uppercase tracking-wider">
+              1 libre / turno
             </span>
-            <span className="text-[10px] text-dnd-ink-muted font-dnd-title font-semibold">1 libre / turno</span>
           </div>
 
-          <ul className="space-y-1.5 text-xs text-dnd-ink font-dnd-body">
-            <li className="p-2 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique">
-              <span>Desenvainar o enfundar un arma</span>
-            </li>
-            <li className="p-2 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique">
-              <span>Abrir o cerrar una puerta / compuerta</span>
-            </li>
-            <li className="p-2 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique">
-              <span>Sacar un objeto de la mochila</span>
-            </li>
-            <li className="p-2 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique">
-              <span>Recoger un objeto del suelo</span>
-            </li>
-          </ul>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs text-dnd-ink font-dnd-body">
+            <div className="p-2.5 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique flex items-center gap-2 shadow-2xs">
+              <span className="text-base shrink-0">⚔️</span>
+              <span className="leading-snug">Desenvainar o enfundar un arma (gratis como parte de moverte o atacar).</span>
+            </div>
+            <div className="p-2.5 rounded-sm bg-dnd-parchment-contrast border border-dnd-gold/60 flex items-center gap-2 shadow-2xs">
+              <span className="text-base shrink-0">🎒</span>
+              <span className="leading-snug"><strong>Sacar poción o varita de la mochila</strong> para tenerla lista en mano.</span>
+            </div>
+            <div className="p-2.5 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique flex items-center gap-2 shadow-2xs">
+              <span className="text-base shrink-0">🚪</span>
+              <span className="leading-snug">Abrir o cerrar una puerta, trampilla o compuerta.</span>
+            </div>
+            <div className="p-2.5 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique flex items-center gap-2 shadow-2xs">
+              <span className="text-base shrink-0">🖐️</span>
+              <span className="leading-snug">Recoger un objeto o arma del suelo adyacente.</span>
+            </div>
+            <div className="p-2.5 rounded-sm bg-dnd-parchment-dark border border-dnd-border-antique flex items-center gap-2 shadow-2xs">
+              <span className="text-base shrink-0">🤝</span>
+              <span className="leading-snug">Entregar un objeto a un aliado cercano.</span>
+            </div>
+          </div>
         </div>
       </div>
+
+      {/* Modal de Confirmación Anti-Error para Consumo y Gasto de Cargas */}
+      {confirmItemModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
+          <div className="max-w-md w-full bg-dnd-parchment border-2 border-dnd-crimson rounded p-5 shadow-2xl space-y-4 font-dnd-body">
+            <div className="flex items-center gap-2 border-b border-dnd-border-antique pb-2">
+              <AlertOctagon className="w-5 h-5 text-dnd-crimson shrink-0" />
+              <h3 className="font-dnd-title font-bold text-sm text-dnd-crimson uppercase tracking-wider">
+                Confirmar Acción de Combate
+              </h3>
+            </div>
+
+            <div className="space-y-2 text-xs text-dnd-ink">
+              {confirmItemModal.type === 'consume' ? (
+                <>
+                  <p>
+                    ¿Deseas consumir o beber <strong>{confirmItemModal.item.name}</strong>?
+                  </p>
+                  <p className="text-dnd-ink-muted">
+                    Actualmente dispones de <strong>x{confirmItemModal.item.qty}</strong> en tu inventario.
+                  </p>
+                  {confirmItemModal.item.qty === 1 && (
+                    <div className="p-2 rounded bg-amber-50 border border-amber-300 text-amber-900 text-[11px] font-semibold">
+                      ⚠️ Esta es tu última unidad: saldrá de tu inventario inmediatamente tras consumirla.
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p>
+                    ¿Deseas gastar 1 carga de <strong>{confirmItemModal.item.name}</strong>?
+                  </p>
+                  <p className="text-dnd-ink-muted">
+                    Cargas restantes tras el uso:{' '}
+                    <strong className="text-purple-700 font-bold">
+                      {Math.max(0, (confirmItemModal.item.charges ?? confirmItemModal.item.maxCharges ?? 1) - 1)} /{' '}
+                      {confirmItemModal.item.maxCharges}
+                    </strong>
+                  </p>
+                  {(confirmItemModal.item.charges ?? confirmItemModal.item.maxCharges) === 1 && confirmItemModal.item.riskOnEmpty && (
+                    <div className="p-2.5 rounded bg-red-100 border border-dnd-crimson text-dnd-crimson text-[11px] font-bold">
+                      ⚠️ ¡PELIGRO DE DESTRUCCIÓN! Al gastar la última carga, este objeto corre riesgo de destrucción permanente si se obtiene un 1 en la tirada de d20 requerida en mesa.
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-dnd-border-antique">
+              <button
+                type="button"
+                onClick={() => setConfirmItemModal(null)}
+                className="px-3 py-1.5 rounded text-xs font-dnd-title bg-dnd-parchment-contrast border border-dnd-border-antique text-dnd-ink hover:bg-dnd-parchment-dark cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  confirmItemModal.onConfirm();
+                  setConfirmItemModal(null);
+                }}
+                className="px-3.5 py-1.5 rounded text-xs font-dnd-title font-bold bg-dnd-crimson text-white hover:bg-dnd-crimson-hover shadow-sm cursor-pointer"
+              >
+                {confirmItemModal.actionLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+/**
+ * Círculos interactivos de recurso: un círculo lleno = uso disponible, vacío = uso gastado.
+ * Tocar un círculo disponible gasta 1 uso; tocar uno gastado recupera 1 uso.
+ */
+function ResourcePips({
+  total,
+  used,
+  variant,
+  readOnly,
+  label,
+  onChange
+}: {
+  total: number;
+  used: number;
+  variant: 'slot' | 'pact' | 'class';
+  readOnly?: boolean;
+  label: string;
+  onChange: (newUsed: number) => void;
+}) {
+  const remaining = Math.max(0, total - used);
+  const availableClass =
+    variant === 'pact'
+      ? 'bg-purple-700 border-purple-500'
+      : variant === 'class'
+        ? 'bg-dnd-gold border-dnd-gold'
+        : 'bg-dnd-crimson border-dnd-crimson-hover';
+  const hoverClass = variant === 'pact' ? 'hover:border-purple-400' : 'hover:border-dnd-crimson';
+
+  return (
+    <div
+      className="flex items-center gap-0.5 flex-wrap"
+      role="group"
+      aria-label={`${label}: ${remaining} de ${total} disponibles`}
+    >
+      {Array.from({ length: total }).map((_, idx) => {
+        const isUsed = idx < used;
+        return (
+          <button
+            key={idx}
+            type="button"
+            disabled={readOnly}
+            aria-pressed={!isUsed}
+            aria-label={isUsed ? `Recuperar uso de ${label}` : `Gastar uso de ${label}`}
+            title={isUsed ? `Recuperar 1 uso (${remaining}/${total})` : `Gastar 1 uso (${remaining}/${total})`}
+            onClick={() => onChange(isUsed ? Math.max(0, used - 1) : Math.min(total, used + 1))}
+            className="w-7 h-7 flex items-center justify-center cursor-pointer disabled:cursor-default"
+          >
+            <span
+              className={`w-4 h-4 rounded-full border-2 transition flex items-center justify-center ${
+                isUsed
+                  ? `bg-dnd-parchment-contrast border-dnd-border-antique ${readOnly ? '' : hoverClass}`
+                  : `${availableClass} shadow-xs ${readOnly ? '' : 'hover:scale-110'}`
+              }`}
+            >
+              {!isUsed && <span className="w-1 h-1 rounded-full bg-white" />}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }

@@ -17,6 +17,7 @@ import type { BaseViewProps } from '../types.ts';
 import {
   TABLE_A_INJURIES,
   TABLE_B_INJURIES,
+  getInjuryDetails,
   createInjuryActiveEffect,
   CANONICAL_PARTY_BUFFS,
   CAMPAIGN_HERO_NAMES,
@@ -26,6 +27,10 @@ import {
   type StandardConditionId,
   type CharacterBuffDefinition
 } from '@segadores/dnd-core';
+import { useRollManager } from '../context/RollContext.ts';
+import { RollBoundary } from '../context/RollProvider.ts';
+import { InlineRollBadge } from '../components/InlineRollBadge.ts';
+import { buildTabletopD20Result, executeDigitalD20Roll } from '../utils/rollUtils.ts';
 
 const STANDARD_CONDITIONS_LIST: Array<{ id: StandardConditionId; name: string; description: string }> = [
   { id: 'agarrado', name: 'Agarrado', description: 'Velocidad reducida a 0 pies. Termina si el apresador es incapacitado o empujado.' },
@@ -45,7 +50,17 @@ const STANDARD_CONDITIONS_LIST: Array<{ id: StandardConditionId; name: string; d
   { id: 'silenciado', name: 'Silenciado', description: 'Inmune a daño de trueno y no puedes lanzar conjuros que requieran componente Verbal (V).' }
 ];
 
-export function ConditionsAndEffectsView({
+const INJURY_TABLE_SOURCE_ID = 'effects:injury-table';
+
+export function ConditionsAndEffectsView(props: BaseViewProps) {
+  return (
+    <RollBoundary scopeKey={props.character.slug}>
+      <ConditionsAndEffectsContent {...props} />
+    </RollBoundary>
+  );
+}
+
+function ConditionsAndEffectsContent({
   character,
   readOnly = false,
   userRole = 'player',
@@ -53,13 +68,12 @@ export function ConditionsAndEffectsView({
   onApplyEffect,
   onRemoveEffect
 }: BaseViewProps) {
+  const { openTabletopRoll, publishRollResult, dismissSourceResult } = useRollManager();
   const activeEffects = character.active_effects || [];
 
   // Estado del tirador de heridas
   const [selectedTable, setSelectedTable] = useState<'A' | 'B'>('A');
   const [injuryRoll, setInjuryRoll] = useState<number | null>(null);
-  const [isRolling, setIsRolling] = useState<boolean>(false);
-  const [showPhysicalEntry, setShowPhysicalEntry] = useState<boolean>(false);
 
   // Contexto del observador y objetivo
   const isViewingSelf =
@@ -81,12 +95,58 @@ export function ConditionsAndEffectsView({
   });
 
   const handleRollInjury = () => {
-    setIsRolling(true);
-    setTimeout(() => {
-      const roll = Math.floor(Math.random() * 20) + 1;
-      setInjuryRoll(roll);
-      setIsRolling(false);
-    }, 300);
+    if (readOnly) return;
+    const roll = Math.floor(Math.random() * 20) + 1;
+    const def = getInjuryDetails(selectedTable, roll);
+    setInjuryRoll(roll);
+    publishRollResult(
+      executeDigitalD20Roll({
+        sourceId: INJURY_TABLE_SOURCE_ID,
+        title: `Tabla ${selectedTable} de Heridas`,
+        subtitle: def.name,
+        category: 'injury_table',
+        rawD20Only: true,
+        showCritBadges: false,
+        details: `${def.description} (${def.durationOrTreatment})`,
+        rng: () => (roll - 1) / 20
+      })
+    );
+  };
+
+  const handleOpenTabletopInjury = () => {
+    if (readOnly) return;
+    openTabletopRoll({
+      sourceId: INJURY_TABLE_SOURCE_ID,
+      title: `Herida de Combate (Tabla ${selectedTable})`,
+      subtitle: selectedTable === 'A' ? 'Heridas Menores (1d20)' : 'Heridas Graves / 0 PG (1d20)',
+      badge: `Tabla ${selectedTable}`,
+      kind: 'd20_check',
+      category: 'injury_table',
+      rawD20Only: true,
+      showCritBadges: false,
+      d20Label: 'Dado 1d20 en Tabla de Heridas',
+      d20PreviewFormatter: (val) => {
+        const def = getInjuryDetails(selectedTable, val);
+        return { label: def.name, tone: 'danger' };
+      },
+      confirmButtonLabel: 'Consultar Herida en Tabla',
+      onConfirm: ({ d20 }) => {
+        if (d20 === undefined) return;
+        const def = getInjuryDetails(selectedTable, d20);
+        setInjuryRoll(d20);
+        return buildTabletopD20Result({
+          sourceId: INJURY_TABLE_SOURCE_ID,
+          title: `Tabla ${selectedTable} de Heridas`,
+          subtitle: def.name,
+          category: 'injury_table',
+          d20,
+          rawD20Only: true,
+          showCritBadges: false,
+          outcomeLabel: def.name,
+          details: `${def.description} (${def.durationOrTreatment})`
+        });
+      }
+    });
   };
 
   const handleApplyRolledInjury = () => {
@@ -96,6 +156,7 @@ export function ConditionsAndEffectsView({
       onApplyEffect?.(effect);
     }
     setInjuryRoll(null);
+    dismissSourceResult(INJURY_TABLE_SOURCE_ID);
   };
 
   const handleToggleCondition = (cond: typeof STANDARD_CONDITIONS_LIST[0]) => {
@@ -280,61 +341,29 @@ export function ConditionsAndEffectsView({
             : 'Tabla B: Se activa inmediatamente cuando el personaje cae a 0 PG o falla una salvación de muerte por 5 o más.'}
         </p>
 
-        {/* Botones de Tirada: Digital o Físico en Mesa */}
+        {/* Botones de Tirada: Digital o Físico en Mesa (Pop-up Unificado) */}
         <div className="flex flex-col sm:flex-row gap-2 font-dnd-title">
           <button
-            disabled={isRolling || readOnly}
+            type="button"
+            disabled={readOnly}
             onClick={handleRollInjury}
-            className="px-4 py-2 rounded-md bg-dnd-crimson hover:bg-dnd-crimson-hover border border-dnd-gold text-white text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm transition"
+            className="px-4 py-2 rounded-md bg-dnd-crimson hover:bg-dnd-crimson-hover border border-dnd-gold text-white text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-40"
           >
             <Dices className="w-4 h-4 text-dnd-gold" />
             <span>Tirar 1d20 en Tabla {selectedTable}</span>
           </button>
           <button
+            type="button"
             disabled={readOnly}
-            onClick={() => setShowPhysicalEntry(!showPhysicalEntry)}
-            className={`px-4 py-2 rounded-sm border text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition ${
-              showPhysicalEntry
-                ? 'bg-dnd-gold-surface border-dnd-gold text-dnd-gold shadow-sm'
-                : 'bg-dnd-parchment-contrast hover:bg-dnd-parchment border-dnd-border-antique text-dnd-ink'
-            }`}
+            onClick={handleOpenTabletopInjury}
+            className="px-4 py-2 rounded-sm bg-dnd-parchment-contrast hover:bg-dnd-parchment border border-dnd-border-antique hover:border-dnd-gold text-dnd-ink text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-sm cursor-pointer disabled:opacity-40"
           >
             <Sparkles className="w-4 h-4 text-dnd-terracotta" />
             <span>Tiré en Mesa (1d20)</span>
           </button>
         </div>
 
-        {/* Panel para ingresar d20 físico tirado en la mesa */}
-        {showPhysicalEntry && !readOnly && (
-          <div className="p-3.5 rounded-sm bg-dnd-parchment-dark border-2 border-dnd-gold space-y-2 animate-in fade-in shadow-md">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-dnd-title font-bold text-dnd-crimson uppercase tracking-wide flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-dnd-gold" />
-                Selecciona lo que sacaste en tu d20 físico en la mesa:
-              </span>
-              <span className="text-[10px] text-dnd-ink-muted font-dnd-title">
-                1 al 20
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {Array.from({ length: 20 }, (_, i) => i + 1).map(num => (
-                <button
-                  key={num}
-                  type="button"
-                  onClick={() => setInjuryRoll(num)}
-                  className={`w-7 h-7 rounded-md text-xs font-dnd-title font-bold transition flex items-center justify-center ${
-                    injuryRoll === num
-                      ? 'bg-dnd-crimson text-white shadow-sm ring-1 ring-dnd-gold'
-                      : 'bg-dnd-parchment-contrast border border-dnd-border-antique text-dnd-ink hover:border-dnd-gold'
-                  }`}
-                >
-                  {num}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+        <InlineRollBadge sourceId={INJURY_TABLE_SOURCE_ID} />
 
         {/* Resultado de la Tirada */}
         {injuryRoll !== null && currentRolledDef && (

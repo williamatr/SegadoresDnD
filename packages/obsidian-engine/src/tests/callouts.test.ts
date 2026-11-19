@@ -76,4 +76,20 @@ Conclusión de la sección.`;
     assert.equal(segments[2].type, 'markdown');
     assert.ok(segments[2].content.includes('Conclusión de la sección.'));
   });
+
+  it('reconoce bloques plegables técnicos > [!gear]- del motor táctico', () => {
+    const markdown = `# Hoja Solar
+Texto descriptivo.
+
+> [!gear]- ⚙️ Ficha Técnica del Motor (Combate)
+> - **Tipo de Equipo:** \`arma\`
+> - **Arma Base:** \`espada-larga\` (\`marcial\`)`;
+
+    const callouts = extractCallouts(markdown);
+    assert.equal(callouts.length, 1);
+    assert.equal(callouts[0].type, 'gear');
+    assert.equal(callouts[0].fold, '-');
+    assert.ok(callouts[0].title.includes('Ficha Técnica'));
+    assert.ok(callouts[0].content.includes('espada-larga'));
+  });
 });

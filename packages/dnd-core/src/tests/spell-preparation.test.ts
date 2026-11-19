@@ -4,6 +4,12 @@ import {
   getSpellPreparationRules,
   isSpellCantrip,
   evaluateCharacterState,
+  prepareSpell,
+  unprepareSpell,
+  learnSpell,
+  forgetSpell,
+  calculateCopySpellCost,
+  getClassSpellcastingOverview,
   type Character
 } from '../../index.ts';
 
@@ -151,6 +157,200 @@ describe('@segadores/dnd-core - Reglas Canónicas de Preparación de Conjuros', 
     // Como los 4 son conjuros de Alquimista, son siempre preparados y no consumen límite
     assert.equal(rules.currentPreparedCount, 0, 'Los 4 conjuros son de subclase y no cuentan hacia el límite');
     assert.equal(rules.canPrepareMore, true);
+  });
+
+  describe('Acciones Inmutables y Multiclase Dinámica (prepareSpell, unprepareSpell, learnSpell)', () => {
+    it('permite a un preparador universal (Druida) preparar un conjuro de su lista y verifica el State Diff', () => {
+      const baseSolaria: Character = {
+        id: 'char-solaria',
+        name: 'Solaria',
+        slug: 'solaria',
+        character_class: 'Druida (Círculo de las Esporas)',
+        level: 7,
+        race: 'Humana',
+        background: 'Sabio',
+        alignment: 'Neutral Bueno',
+        experience_points: 23000,
+        max_hp: 54,
+        current_hp: 54,
+        temp_hp: 0,
+        hit_dice_total: '7d8',
+        hit_dice_current: 7,
+        armor_class: 14,
+        speed: 30,
+        proficiency_bonus: 3,
+        passive_perception: 18,
+        initiative_modifier: 1,
+        spellcasting_ability: 'SAB',
+        ability_scores: { str: 8, dex: 12, con: 10, int: 15, wis: 20, cha: 14 },
+        multiclass: [{ class: 'Druida', subclass: 'Círculo de las Esporas', level: 7 }],
+        known_spells: [],
+        prepared_spells: ['Curar heridas'], // 1 preparado
+        inventory: [],
+        currency: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }
+      };
+
+      // Preparar "Enmarañar" (Nivel 1 de Druida)
+      const res = prepareSpell(baseSolaria, 'Enmarañar', 'Druida');
+      assert.equal(res.success, true);
+      assert.ok(res.character.prepared_spells.includes('Enmarañar'));
+      assert.equal(res.character.prepared_spells.length, baseSolaria.prepared_spells.length + 1);
+
+      // Comprobar inmutabilidad del objeto original
+      assert.equal(baseSolaria.prepared_spells.length, 1);
+      assert.equal(baseSolaria.prepared_spells.includes('Enmarañar'), false);
+
+      // Despreparar "Enmarañar"
+      const unprepRes = unprepareSpell(res.character, 'Enmarañar', 'Druida');
+      assert.equal(unprepRes.success, true);
+      assert.equal(unprepRes.character.prepared_spells.includes('Enmarañar'), false);
+      assert.equal(unprepRes.character.prepared_spells.length, baseSolaria.prepared_spells.length);
+    });
+
+    it('rechaza preparar conjuros que superen el nivel máximo lanzable por la clase (Boundary Testing)', () => {
+      // Paladín Nivel 1 solo accede a conjuros de Nivel 1
+      const paladinLvl1: Character = {
+        name: 'Eru Paladín',
+        slug: 'eru',
+        character_class: 'Paladín',
+        level: 1,
+        race: 'Elfo',
+        background: 'Soldado',
+        alignment: 'Legal Neutral',
+        experience_points: 0,
+        max_hp: 12,
+        current_hp: 12,
+        temp_hp: 0,
+        hit_dice_total: '1d10',
+        hit_dice_current: 1,
+        armor_class: 18,
+        speed: 30,
+        proficiency_bonus: 2,
+        passive_perception: 12,
+        initiative_modifier: 0,
+        spellcasting_ability: 'CAR',
+        ability_scores: { str: 16, dex: 10, con: 14, int: 10, wis: 10, cha: 14 },
+        multiclass: [{ class: 'Paladín', level: 1 }],
+        known_spells: [],
+        prepared_spells: [],
+        inventory: [],
+        currency: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }
+      };
+
+      // Intentar preparar "Arma mágica" (Nivel 2 de Paladín)
+      const res = prepareSpell(paladinLvl1, 'Arma mágica', 'Paladín');
+      assert.equal(res.success, false);
+      assert.ok(res.error?.includes('solo puede preparar hasta Nivel 1'));
+      assert.equal(res.character.prepared_spells.length, 0);
+    });
+
+    it('rechaza despreparar conjuros otorgados por subclase (dominio/círculo)', () => {
+      const druidWithSpores: Character = {
+        name: 'Solaria',
+        slug: 'solaria',
+        character_class: 'Druida',
+        level: 7,
+        race: 'Humana',
+        background: 'Sabio',
+        alignment: 'Neutral Bueno',
+        experience_points: 23000,
+        max_hp: 54,
+        current_hp: 54,
+        temp_hp: 0,
+        hit_dice_total: '7d8',
+        hit_dice_current: 7,
+        armor_class: 14,
+        speed: 30,
+        proficiency_bonus: 3,
+        passive_perception: 18,
+        initiative_modifier: 1,
+        spellcasting_ability: 'SAB',
+        ability_scores: { str: 8, dex: 12, con: 10, int: 15, wis: 20, cha: 14 },
+        multiclass: [{ class: 'Druida', subclass: 'Círculo de las Esporas', level: 7 }],
+        known_spells: [],
+        prepared_spells: ['Animar a los muertos'],
+        inventory: [],
+        currency: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }
+      };
+
+      // Animar a los muertos es de Círculo de las Esporas
+      const res = unprepareSpell(druidWithSpores, 'Animar a los muertos', 'Druida');
+      assert.equal(res.success, false);
+      assert.ok(res.error?.includes('no puede ser desmarcado'));
+    });
+
+    it('gestiona correctamente un personaje multiclase con 2 clases lanzadoras coexistiendo (Guerrero Arcano / Paladín)', () => {
+      const eruMulti: Character = {
+        name: 'Eru Lion',
+        slug: 'eru',
+        character_class: 'Guerrero / Paladín',
+        level: 8,
+        race: 'Alto Elfo',
+        background: 'Soldado',
+        alignment: 'Legal Neutral',
+        experience_points: 34000,
+        max_hp: 58,
+        current_hp: 58,
+        temp_hp: 0,
+        hit_dice_total: '7d10 + 1d10',
+        hit_dice_current: 8,
+        armor_class: 23,
+        speed: 30,
+        proficiency_bonus: 3,
+        passive_perception: 13,
+        initiative_modifier: 0,
+        spellcasting_ability: 'CAR',
+        ability_scores: { str: 20, dex: 10, con: 16, int: 14, wis: 10, cha: 14 },
+        multiclass: [
+          { class: 'Guerrero', subclass: 'Caballero Eldritch', level: 7 },
+          { class: 'Paladín', level: 1 }
+        ],
+        known_spells: ['Escudo', 'Manos ardientes', 'Hacer añicos'],
+        prepared_spells: ['Bendición'], // De Paladín
+        inventory: [],
+        currency: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }
+      };
+
+      const overview = getClassSpellcastingOverview(eruMulti);
+      assert.equal(overview.length, 2, 'Debe haber 2 clases lanzadoras');
+
+      const eldritch = overview.find(c => c.className === 'Guerrero');
+      const paladin = overview.find(c => c.className === 'Paladín');
+
+      assert.ok(eldritch);
+      assert.ok(paladin);
+
+      // Guerrero Caballero Eldritch 7: modelo fijo, max conocido 5, max nivel conjuro 2, atributo INT
+      assert.equal(eldritch?.model, 'fixed');
+      assert.equal(eldritch?.maxKnown, 5);
+      assert.equal(eldritch?.maxCastableSpellLevel, 2);
+      assert.equal(eldritch?.keyAbility, 'INT');
+
+      // Paladín 1: modelo universal, prepara ⌊1/2⌋ + 2 = 2 máx, max nivel conjuro 1, atributo CHA
+      assert.equal(paladin?.model, 'universal');
+      assert.equal(paladin?.maxPrepared, 2);
+      assert.equal(paladin?.maxCastableSpellLevel, 1);
+      assert.equal(paladin?.keyAbility, 'CHA');
+      assert.equal(paladin?.currentPreparedCount, 1, 'Bendición cuenta para Paladín');
+      assert.equal(paladin?.canPrepareMore, true);
+    });
+
+    it('calcula el coste exacto de transcripción al grimorio (SRD 5.2.1)', () => {
+      // Normal: 50 po y 2 horas por nivel
+      const lvl3Normal = calculateCopySpellCost(3, false, false);
+      assert.equal(lvl3Normal.goldGp, 150);
+      assert.equal(lvl3Normal.hours, 6);
+
+      // Evocador en conjuro de evocación (-50% oro y tiempo): 25 po y 1 hora por nivel
+      const lvl3Evocation = calculateCopySpellCost(3, true, false);
+      assert.equal(lvl3Evocation.goldGp, 75);
+      assert.equal(lvl3Evocation.hours, 3);
+
+      // Copia de seguridad de libro propio: 10 po y 1 hora por nivel
+      const lvl3Backup = calculateCopySpellCost(3, false, true);
+      assert.equal(lvl3Backup.goldGp, 30);
+      assert.equal(lvl3Backup.hours, 3);
+    });
   });
 });
 

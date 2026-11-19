@@ -207,3 +207,38 @@ export function getClassMilestoneReward(character: Character, level = 10): strin
 
   return `Hito de Nivel ${level}: Rasgo avanzado de clase o mejora de característica / dote.`;
 }
+
+/**
+ * Calcula el número de dados de daño/efecto para un truco ofensivo según el Nivel Total de Personaje.
+ * Regla canónica D&D 5.5e (PHB 2024 / SRD 5.2.1 / Reglas_de_Subir_de_Nivel.md):
+ * - Niveles 1 al 4: 1 dado
+ * - Niveles 5 al 10: 2 dados
+ * - Niveles 11 al 16: 3 dados
+ * - Niveles 17 al 20: 4 dados
+ */
+export function getCantripDiceCount(totalCharacterLevel: number): number {
+  const level = Math.max(1, Math.min(20, Math.floor(totalCharacterLevel || 1)));
+  if (level >= 17) return 4;
+  if (level >= 11) return 3;
+  if (level >= 5) return 2;
+  return 1;
+}
+
+/**
+ * Calcula el incremento retroactivo de Puntos de Golpe Máximos cuando una Mejora de Característica (ASI)
+ * o dote incrementa el modificador de Constitución del personaje.
+ * Regla oficial D&D 5.5e / SRD 5.2.1 pág. 26 / Reglas_de_Subir_de_Nivel.md:
+ * El aumento en el modificador de CON añade +1 PG por cada nivel acumulado del personaje.
+ */
+export function calculateRetroactiveHpFromConstitution(
+  totalLevel: number,
+  oldConScore: number,
+  newConScore: number
+): number {
+  const oldMod = calculateAbilityModifier(oldConScore);
+  const newMod = calculateAbilityModifier(newConScore);
+  const diff = newMod - oldMod;
+  if (diff <= 0) return 0;
+  const clampedLevel = Math.max(1, Math.min(20, Math.floor(totalLevel || 1)));
+  return diff * clampedLevel;
+}

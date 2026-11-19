@@ -40,6 +40,8 @@ const config: Config = {
           'border-strong': 'var(--dnd-border-strong)',
           leather: 'var(--dnd-leather)',
           'leather-dark': 'var(--dnd-leather-dark)',
+          'on-leather': 'var(--dnd-on-leather)',
+          'on-leather-muted': 'var(--dnd-on-leather-muted)',
 
           // Colores de soporte / legado (compatibilidad transicional)
           dark: '#0c0e12',

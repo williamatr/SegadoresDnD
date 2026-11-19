@@ -26,6 +26,7 @@ import { LoreAndChronicleView } from './views/LoreAndChronicleView.tsx';
 import { ContextualRulesView } from './views/ContextualRulesView.tsx';
 import { ConditionsAndEffectsView } from './views/ConditionsAndEffectsView.tsx';
 import { LevelUpModal } from './components/LevelUpModal.tsx';
+import { RollProvider } from './context/RollProvider.ts';
 
 export function CharacterSheet({
   character,
@@ -47,6 +48,8 @@ export function CharacterSheet({
   onToggleAttunement,
   onToggleEquipped,
   onTogglePreparedSpell,
+  onLearnSpell,
+  onForgetSpell,
   onApplyEffect,
   onRemoveEffect,
   onUpdatePersonalityField,
@@ -54,7 +57,13 @@ export function CharacterSheet({
   onShortRest,
   onLongRest,
   onTriggerInjuryTable,
-  onLevelUp
+  onLevelUp,
+  onTransferItem,
+  onConsumeItem,
+  onDropItem,
+  onUpdateItemCharges,
+  onUpdateWeaponTacticalState,
+  availableTransferTargets
 }: CharacterSheetProps) {
   // Manejo de pestaña activa (controlada o interna)
   const [internalTab, setInternalTab] = useState<CharacterSheetTab>('stats');
@@ -136,7 +145,8 @@ export function CharacterSheet({
   ];
 
   return (
-    <div className={`space-y-6 max-w-6xl w-full mx-auto ${className}`}>
+    <RollProvider scopeKey={character.slug}>
+      <div className={`space-y-6 max-w-6xl w-full mx-auto ${className}`}>
       {/* 1. Encabezado Táctico del Personaje - Estilo Pergamino Editorial D&D 5e */}
       <header className="relative bg-dnd-parchment text-dnd-ink border border-dnd-border-antique shadow-lg p-5 sm:p-7 rounded-lg dnd-notched space-y-4">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -285,7 +295,7 @@ export function CharacterSheet({
               className={`px-3.5 py-2.5 rounded-t-md border-t-2 text-left transition flex items-center gap-2.5 shrink-0 relative select-none ${
                 isSelected
                   ? 'bg-dnd-parchment text-dnd-crimson border-t-dnd-gold border-x border-dnd-border-antique shadow-md z-10'
-                  : 'bg-dnd-leather/90 hover:bg-dnd-leather text-dnd-ink-muted hover:text-dnd-ink border-t-transparent border-x border-dnd-leather-dark'
+                  : 'bg-dnd-leather/90 hover:bg-dnd-leather text-dnd-on-leather-muted hover:text-dnd-on-leather border-t-transparent border-x border-dnd-leather-dark'
               }`}
             >
               {/* Letra de Vista (A–G) */}
@@ -365,7 +375,11 @@ export function CharacterSheet({
             userRole={userRole}
             evaluatedState={evaluatedState}
             onUpdateSpellSlot={onUpdateSpellSlot}
+            onUpdateResource={onUpdateResource}
             onToggleConcentration={onToggleConcentration}
+            onConsumeItem={onConsumeItem}
+            onUpdateItemCharges={onUpdateItemCharges}
+            onUpdateWeaponTacticalState={onUpdateWeaponTacticalState}
           />
         )}
 
@@ -377,6 +391,11 @@ export function CharacterSheet({
             evaluatedState={evaluatedState}
             onToggleAttunement={onToggleAttunement}
             onToggleEquipped={onToggleEquipped}
+            onTransferItem={onTransferItem}
+            onConsumeItem={onConsumeItem}
+            onDropItem={onDropItem}
+            onUpdateItemCharges={onUpdateItemCharges}
+            availableTransferTargets={availableTransferTargets}
           />
         )}
 
@@ -388,6 +407,8 @@ export function CharacterSheet({
             evaluatedState={evaluatedState}
             onUpdateSpellSlot={onUpdateSpellSlot}
             onTogglePreparedSpell={onTogglePreparedSpell}
+            onLearnSpell={onLearnSpell}
+            onForgetSpell={onForgetSpell}
           />
         )}
 
@@ -432,6 +453,7 @@ export function CharacterSheet({
         onConfirmLevelUp={onLevelUp}
         readOnly={readOnly}
       />
-    </div>
+      </div>
+    </RollProvider>
   );
 }

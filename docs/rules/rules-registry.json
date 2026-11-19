@@ -1,0 +1,184 @@
+{
+  "version": "1.1.0",
+  "name": "SegadoresDnD Canonical Rules Registry",
+  "edition": "D&D 5.5e (2024 / SRD 5.2.1) + Tasha + Xanathar + Campaña Segadores de Orcos",
+  "isolatedExternalSourcePath": "DnD wiki/...",
+  "rules": [
+    {
+      "id": "one-spell-slot-per-turn",
+      "name": "Un Espacio de Conjuro por Turno (One Spell Slot per Turn)",
+      "canonicalSource": "DnD wiki/Reglas/Reglas_de_Lanzamiento_de_Conjuros.md",
+      "package": "@segadores/dnd-core",
+      "module": "src/rules/spell-casting-rules.ts",
+      "functionName": "validateOneSpellSlotPerTurnRule",
+      "testFile": "packages/dnd-core/src/tests/canonical-audit-rules.test.ts",
+      "appLocation": "packages/character-sheet/src/views/CombatConsoleView.tsx",
+      "status": "compliant"
+    },
+    {
+      "id": "spell-preparation-limits",
+      "name": "Preparación de Conjuros por Clase (INT, WIS, CHA)",
+      "canonicalSource": "DnD wiki/Reglas/Reglas_de_Lanzamiento_de_Conjuros.md",
+      "package": "@segadores/dnd-core",
+      "module": "src/rules/spell-preparation.ts",
+      "functionName": "getSpellPreparationRules",
+      "testFile": "packages/dnd-core/src/tests/spell-preparation.test.ts",
+      "appLocation": "packages/character-sheet/src/views/SpellsAndAbilitiesView.tsx",
+      "status": "compliant"
+    },
+    {
+      "id": "spell-acquisition-and-models",
+      "name": "Adquisición y Preparación de Conjuros por Clase y Multiclase Dinámica",
+      "canonicalSource": "DnD wiki/Reglas/Adquisicion_y_Preparacion_de_Conjuros.md",
+      "package": "@segadores/dnd-core",
+      "module": "src/rules/spell-preparation.ts",
+      "functionName": "getClassSpellcastingOverview",
+      "testFile": "packages/dnd-core/src/tests/spell-preparation.test.ts",
+      "appLocation": "packages/character-sheet/src/views/SpellsAndAbilitiesView.tsx",
+      "status": "compliant"
+    },
+    {
+      "id": "spell-components-validation",
+      "name": "Validación de Componentes V, S, M y Mano Compartida",
+      "canonicalSource": "DnD wiki/Reglas/Reglas_de_Lanzamiento_de_Conjuros.md",
+      "package": "@segadores/dnd-core",
+      "module": "src/rules/spell-casting-rules.ts",
+      "functionName": "validateSpellComponents",
+      "testFile": "packages/dnd-core/src/tests/canonical-audit-rules.test.ts",
+      "appLocation": "packages/character-sheet/src/views/CombatConsoleView.tsx",
+      "status": "compliant"
+    },
+    {
+      "id": "concentration-save-dc",
+      "name": "CD de Salvación de Concentración (max(10, daño/2) <= 30)",
+      "canonicalSource": "DnD wiki/Reglas/Reglas_de_Lanzamiento_de_Conjuros.md",
+      "package": "@segadores/dnd-core",
+      "module": "src/rules/abilities.ts",
+      "functionName": "calculateConcentrationDC",
+      "testFile": "packages/dnd-core/src/tests/rules.test.ts",
+      "appLocation": "packages/character-sheet/src/components/HpTracker.tsx",
+      "status": "compliant"
+    },
+    {
+      "id": "weapon-mastery-properties",
+      "name": "Dominio de Armas (Weapon Mastery - 8 Propiedades)",
+      "canonicalSource": "DnD wiki/Reglas/Dominio de Armas.md",
+      "package": "@segadores/dnd-core",
+      "module": "src/rules/weapon-mastery.ts",
+      "functionName": "calculateToppleSaveDC",
+      "testFile": "packages/dnd-core/src/tests/canonical-audit-rules.test.ts",
+      "appLocation": "packages/character-sheet/src/views/CombatConsoleView.tsx",
+      "status": "compliant"
+    },
+    {
+      "id": "bloodied-and-damage-mitigation",
+      "name": "Estado Maltrecho (Bloodied) y Mitigación Estricta de Daño",
+      "canonicalSource": "DnD wiki/Reglas/Dano_Resistencias_Vulnerabilidades_y_Criticos.md",
+      "package": "@segadores/dnd-core",
+      "module": "src/rules/combat-calculator.ts",
+      "functionName": "isBloodied",
+      "testFile": "packages/dnd-core/src/tests/canonical-audit-rules.test.ts",
+      "appLocation": "packages/character-sheet/src/components/HpTracker.tsx",
+      "status": "compliant"
+    },
+    {
+      "id": "multiclass-catchup-xp",
+      "name": "Coste al 50% por Alcance en Multiclase (Catch-Up tras Nivel 7)",
+      "canonicalSource": "DnD wiki/Reglas/Reglas_de_Multiclase.md",
+      "package": "@segadores/dnd-core",
+      "module": "src/rules/multiclass.ts",
+      "functionName": "calculateMulticlassLevelUpCost",
+      "testFile": "packages/dnd-core/src/tests/level-up.test.ts",
+      "appLocation": "packages/character-sheet/src/views/ContextualRulesView.tsx",
+      "status": "compliant"
+    },
+    {
+      "id": "multiclass-ability-prerequisites",
+      "name": "Prerrequisitos de Puntuación de Característica (13+)",
+      "canonicalSource": "DnD wiki/Reglas/Reglas_de_Multiclase.md",
+      "package": "@segadores/dnd-core",
+      "module": "src/rules/multiclass.ts",
+      "functionName": "checkMulticlassPrerequisites",
+      "testFile": "packages/dnd-core/src/tests/canonical-audit-rules.test.ts",
+      "appLocation": "packages/character-sheet/src/components/LevelUpModal.tsx",
+      "status": "compliant"
+    },
+    {
+      "id": "multiclass-caster-level",
+      "name": "Nivel de Lanzador Multiclase y Redondeo hacia Arriba",
+      "canonicalSource": "DnD wiki/Reglas/Reglas_de_Multiclase.md",
+      "package": "@segadores/dnd-core",
+      "module": "src/rules/multiclass.ts",
+      "functionName": "calculateMulticlassCasterLevel",
+      "testFile": "packages/dnd-core/src/tests/agnostic-rules.test.ts",
+      "appLocation": "packages/character-sheet/src/components/LevelUpModal.tsx",
+      "status": "compliant"
+    },
+    {
+      "id": "cantrip-dice-scaling",
+      "name": "Escalamiento de Dados de Trucos por Nivel Total de Personaje",
+      "canonicalSource": "DnD wiki/Reglas/Reglas_de_Subir_de_Nivel.md",
+      "package": "@segadores/dnd-core",
+      "module": "src/rules/abilities.ts",
+      "functionName": "getCantripDiceCount",
+      "testFile": "packages/dnd-core/src/tests/canonical-audit-rules.test.ts",
+      "appLocation": "packages/character-sheet/src/views/SpellsAndAbilitiesView.tsx",
+      "status": "compliant"
+    },
+    {
+      "id": "retroactive-con-hp-increase",
+      "name": "Aumento Retroactivo de PG por Constitución",
+      "canonicalSource": "DnD wiki/Reglas/Reglas_de_Subir_de_Nivel.md",
+      "package": "@segadores/dnd-core",
+      "module": "src/rules/abilities.ts",
+      "functionName": "calculateRetroactiveHpFromConstitution",
+      "testFile": "packages/dnd-core/src/tests/canonical-audit-rules.test.ts",
+      "appLocation": "packages/character-sheet/src/components/LevelUpModal.tsx",
+      "status": "compliant"
+    },
+    {
+      "id": "level-3-subclass-unification",
+      "name": "Unificación de Subclases a Nivel 3 (5.5e)",
+      "canonicalSource": "DnD wiki/Clases/00_Indice_de_Clases.md",
+      "package": "@segadores/dnd-core",
+      "module": "src/rules/level-up.ts",
+      "functionName": "CLASS_FEATURES_BY_LEVEL",
+      "testFile": "packages/dnd-core/src/tests/canonical-audit-rules.test.ts",
+      "appLocation": "packages/character-sheet/src/components/LevelUpModal.tsx",
+      "status": "compliant"
+    },
+    {
+      "id": "lay-on-hands-bonus-action",
+      "name": "Imposición de Manos como Acción Adicional (5.5e)",
+      "canonicalSource": "DnD wiki/Clases/Paladín.md",
+      "package": "@segadores/dnd-core",
+      "module": "src/rules/tactical-actions.ts",
+      "functionName": "getTacticalActions",
+      "testFile": "packages/dnd-core/src/tests/canonical-audit-rules.test.ts",
+      "appLocation": "packages/character-sheet/src/views/CombatConsoleView.tsx",
+      "status": "compliant"
+    },
+    {
+      "id": "lingering-injuries-table-a-b",
+      "name": "Heridas de Combate: Tablas A y B (1d20)",
+      "canonicalSource": "Campaña Segadores de Orcos",
+      "package": "@segadores/dnd-core",
+      "module": "src/rules/lingering-injuries.ts",
+      "functionName": "evaluateInjuryTrigger",
+      "testFile": "packages/dnd-core/src/tests/agnostic-rules.test.ts",
+      "appLocation": "packages/character-sheet/src/views/CombatConsoleView.tsx",
+      "status": "compliant"
+    },
+    {
+      "id": "weapon-proficiencies-and-strict-attunement",
+      "name": "Competencias con Armas (Clase/Multiclase 5.5e), Sintonización Estricta y Activación Táctica",
+      "canonicalSource": "DnD wiki/Reglas/Reglas_de_Multiclase.md",
+      "package": "@segadores/dnd-core",
+      "module": "src/rules/proficiencies.ts",
+      "functionName": "resolveCharacterWeaponAttack",
+      "testFile": "packages/dnd-core/src/tests/weapons-and-proficiencies.test.ts",
+      "appLocation": "packages/character-sheet/src/components/WeaponAttackCard.ts",
+      "status": "compliant"
+    }
+  ]
+}

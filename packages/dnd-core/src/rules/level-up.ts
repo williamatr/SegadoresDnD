@@ -15,6 +15,7 @@ import {
   calculateMulticlassLevelUpCost,
   calculateMulticlassCasterLevel,
   getMulticlassSpellSlots,
+  checkMulticlassPrerequisites,
   type MulticlassXpCostResult
 } from './multiclass.ts';
 
@@ -158,9 +159,10 @@ export const CLASS_FEATURES_BY_LEVEL: Record<string, Record<number, ClassFeature
       { name: 'Recuperación Arcana', description: 'Una vez al día tras un descanso corto, puedes recuperar espacios de conjuro gastados con un nivel combinado de hasta la mitad de tu nivel de mago.', level: 1, className: 'Mago', type: 'passive' }
     ],
     2: [
-      { name: 'Tradición Arcana (Subclase)', description: 'Eliges una escuela de magia (ej. Evocación, Abjuración, Nigromancia) que moldea tus investigaciones.', level: 2, className: 'Mago', type: 'passive' }
+      { name: 'Erudito (Scholar)', description: 'Obtienes Expertez en una habilidad académica de saber (Conocimiento Arcano, Historia, Investigación, Medicina, Naturaleza o Religión).', level: 2, className: 'Mago', type: 'passive' }
     ],
     3: [
+      { name: 'Tradición Arcana (Subclase 5.5e)', description: 'Eliges tu escuela de magia a nivel 3 (ej. Evocador, Abjurador, Adivino) que moldea tus investigaciones.', level: 3, className: 'Mago', type: 'passive' },
       { name: 'Conjuros de Nivel 2', description: 'Acceso a espacios de conjuro de nivel 2 y aprendizaje de nuevos conjuros arcanos.', level: 3, className: 'Mago', type: 'spellcasting' }
     ],
     4: [
@@ -168,6 +170,7 @@ export const CLASS_FEATURES_BY_LEVEL: Record<string, Record<number, ClassFeature
       { name: 'Truco Adicional', description: 'Aprendes un truco adicional de la lista de mago.', level: 4, className: 'Mago', type: 'spellcasting' }
     ],
     5: [
+      { name: 'Memorizar Conjuro (Memorize Spell)', description: 'Puedes cambiar un conjuro preparado de tu grimorio tras un Descanso Corto.', level: 5, className: 'Mago', type: 'spellcasting' },
       { name: 'Conjuros de Nivel 3', description: 'Acceso a espacios de conjuro de nivel 3 (Bola de Fuego, Contrahechizo, etc.).', level: 5, className: 'Mago', type: 'spellcasting' }
     ],
     6: [
@@ -283,16 +286,17 @@ export const CLASS_FEATURES_BY_LEVEL: Record<string, Record<number, ClassFeature
   },
   Paladín: {
     1: [
-      { name: 'Sentidos Divinos', description: 'Detectas la presencia de celestiales, infernales y muertos vivientes.', level: 1, className: 'Paladín', type: 'action' },
-      { name: 'Imposición de Manos', description: 'Posees una reserva de energía curativa igual a tu nivel de paladín × 5 PG por descanso largo.', level: 1, className: 'Paladín', type: 'action' }
+      { name: 'Lanzamiento de Conjuros Divinos', description: 'Preparas conjuros de la lista de paladín usando Carisma desde nivel 1.', level: 1, className: 'Paladín', type: 'spellcasting' },
+      { name: 'Dominio de Armas (Weapon Mastery)', description: 'Puedes usar las propiedades tácticas de maestría de 2 tipos de armas.', level: 1, className: 'Paladín', type: 'passive' },
+      { name: 'Imposición de Manos (Acción Adicional)', description: 'Reserva curativa = nivel de paladín × 5 PG. Como acción adicional curas o gastas 5 PG para neutralizar Envenenado.', level: 1, className: 'Paladín', type: 'bonus_action' }
     ],
     2: [
       { name: 'Estilo de Combate', description: 'Especialización marcial defensiva u ofensiva.', level: 2, className: 'Paladín', type: 'passive' },
-      { name: 'Lanzamiento de Conjuros Divinos', description: 'Preparas conjuros de la lista de paladín usando Carisma.', level: 2, className: 'Paladín', type: 'spellcasting' },
-      { name: 'Castigo Divino (Divine Smite)', description: 'Al golpear con un arma cuerpo a cuerpo, puedes gastar un espacio de conjuro para infligir 2d8 radiante (+1d8 por nivel superior).', level: 2, className: 'Paladín', type: 'passive' }
+      { name: 'Sentido Divino', description: 'Detectas la presencia de celestiales, infernales y muertos vivientes.', level: 2, className: 'Paladín', type: 'action' },
+      { name: 'Castigo Divino (Divine Smite)', description: 'Conjuro preparado de nivel 1 lanzado como acción adicional al impactar (2d8 radiante). Puedes lanzarlo 1 vez gratis al día sin gastar espacio.', level: 2, className: 'Paladín', type: 'bonus_action' }
     ],
     3: [
-      { name: 'Juramento Sagrado (Subclase)', description: 'Consagras tu senda con un juramento sagrado (Devoción, Venganza, Antiguos, etc.).', level: 3, className: 'Paladín', type: 'passive' },
+      { name: 'Juramento Sagrado (Subclase 5.5e)', description: 'Consagras tu senda con un juramento sagrado (Devoción, Venganza, Antiguos, etc.).', level: 3, className: 'Paladín', type: 'passive' },
       { name: 'Canalizar Divinidad', description: 'Canalizas energía divina para alimentar efectos mágicos de tu juramento.', level: 3, className: 'Paladín', type: 'action' },
       { name: 'Salud Divina', description: 'La magia divina que fluye por ti te hace inmune a las enfermedades.', level: 3, className: 'Paladín', type: 'passive' }
     ],
@@ -415,13 +419,15 @@ export const CLASS_FEATURES_BY_LEVEL: Record<string, Record<number, ClassFeature
   Druida: {
     1: [
       { name: 'Druídico', description: 'Conoces el lenguaje secreto de los druidas.', level: 1, className: 'Druida', type: 'passive' },
+      { name: 'Orden Primigenio (Primal Order)', description: 'Eliges Mago de la Naturaleza (truco extra y SAB a Arcanos/Naturaleza) o Guardián (armaduras intermedias y armas marciales).', level: 1, className: 'Druida', type: 'passive' },
       { name: 'Lanzamiento de Conjuros Primitivos', description: 'Lanzas conjuros basados en Sabiduría en comunión con la naturaleza.', level: 1, className: 'Druida', type: 'spellcasting' }
     ],
     2: [
-      { name: 'Forma Salvaje (Wild Shape - 2 usos)', description: 'Puedes transformarte mágicamente en una bestia que hayas visto dos veces por descanso corto o largo.', level: 2, className: 'Druida', type: 'action' },
-      { name: 'Círculo Druídico (Subclase)', description: 'Eliges tu círculo (Tierra, Luna, Esporas, Estrellas, etc.).', level: 2, className: 'Druida', type: 'passive' }
+      { name: 'Forma Salvaje (Acción Adicional 5.5e)', description: 'Te transformas en bestia como Acción Adicional (2 usos por descanso corto o largo).', level: 2, className: 'Druida', type: 'bonus_action' },
+      { name: 'Compañero Salvaje', description: 'Gastas 1 uso de Forma Salvaje para lanzar Encontrar Familiar sin componentes materiales.', level: 2, className: 'Druida', type: 'action' }
     ],
     3: [
+      { name: 'Círculo Druídico (Subclase 5.5e)', description: 'Eliges tu círculo a nivel 3 (Tierra, Luna, Esporas, Estrellas, etc.).', level: 3, className: 'Druida', type: 'passive' },
       { name: 'Conjuros de Nivel 2', description: 'Acceso a espacios de conjuro de nivel 2.', level: 3, className: 'Druida', type: 'spellcasting' }
     ],
     4: [
@@ -432,9 +438,10 @@ export const CLASS_FEATURES_BY_LEVEL: Record<string, Record<number, ClassFeature
       { name: 'Conjuros de Nivel 3', description: 'Acceso a espacios de conjuro de nivel 3.', level: 5, className: 'Druida', type: 'spellcasting' }
     ],
     6: [
-      { name: 'Rasgo de Círculo Druídico', description: 'Desbloqueas un poder de tu círculo druídico.', level: 6, className: 'Druida', type: 'passive' }
+      { name: 'Rasgo de Círculo Druídico', description: 'Desbloqueas un poder de tu círculo druídico (ej. Infestación Fúngica).', level: 6, className: 'Druida', type: 'passive' }
     ],
     7: [
+      { name: 'Golpe Primigenio (Primal Strike)', description: 'Tus ataques con armas o formas bestiales infligen 1d8 adicional de daño elemental (frío, fuego, relámpago o trueno).', level: 7, className: 'Druida', type: 'passive' },
       { name: 'Conjuros de Nivel 4', description: 'Acceso a espacios de conjuro de nivel 4.', level: 7, className: 'Druida', type: 'spellcasting' }
     ],
     8: [
@@ -452,20 +459,21 @@ export const CLASS_FEATURES_BY_LEVEL: Record<string, Record<number, ClassFeature
       { name: 'Conjuros de Bestia', description: 'Puedes lanzar conjuros en tu Forma Salvaje.', level: 18, className: 'Druida', type: 'spellcasting' }
     ],
     20: [
-      { name: 'Archidruida', description: 'Puedes usar Forma Salvaje un número ilimitado de veces.', level: 20, className: 'Druida', type: 'passive' }
+      { name: 'Archidruida', description: 'Puedes usar Forma Salvaje un número ilimitado de veces y recargas usos al tirar iniciativa.', level: 20, className: 'Druida', type: 'passive' }
     ]
   },
   Pícaro: {
     1: [
       { name: 'Pericia (Expertise)', description: 'Tu bonificador de competencia se duplica para dos habilidades elegidas.', level: 1, className: 'Pícaro', type: 'passive' },
       { name: 'Ataque Furtivo (1d6)', description: 'Una vez por turno, infliges 1d6 extra a una criatura si tienes ventaja o un aliado a 5 pies.', level: 1, className: 'Pícaro', type: 'passive' },
-      { name: 'Jerga de Ladrones', description: 'Conoces los dialectos y signos secretos de los bajos fondos.', level: 1, className: 'Pícaro', type: 'passive' }
+      { name: 'Jerga de Ladrones', description: 'Conoces los dialectos y signos secretos de los bajos fondos.', level: 1, className: 'Pícaro', type: 'passive' },
+      { name: 'Dominio de Armas (Weapon Mastery)', description: 'Puedes usar propiedades tácticas de maestría de 2 armas (ej. Vex y Nick).', level: 1, className: 'Pícaro', type: 'passive' }
     ],
     2: [
       { name: 'Acción Astuta (Cunning Action)', description: 'Puedes Correr, Destrabarte o Esconderte como acción adicional en tu turno.', level: 2, className: 'Pícaro', type: 'bonus_action' }
     ],
     3: [
-      { name: 'Arquetipo de Pícaro (Subclase)', description: 'Eliges tu arquetipo (Ladrón, Asesino, Embaucador Arcano, etc.).', level: 3, className: 'Pícaro', type: 'passive' },
+      { name: 'Arquetipo de Pícaro (Subclase 5.5e)', description: 'Eliges tu arquetipo a nivel 3 (Ladrón, Asesino, Embaucador Arcano, Cuchilla del Alma, etc.).', level: 3, className: 'Pícaro', type: 'passive' },
       { name: 'Ataque Furtivo (2d6)', description: 'El daño de tu ataque furtivo asciende a 2d6.', level: 3, className: 'Pícaro', type: 'passive' }
     ],
     4: [
@@ -473,6 +481,7 @@ export const CLASS_FEATURES_BY_LEVEL: Record<string, Record<number, ClassFeature
     ],
     5: [
       { name: 'Evasión Extraordinaria (Uncanny Dodge)', description: 'Como reacción, reduces a la mitad el daño de un ataque que te impacte y puedas ver.', level: 5, className: 'Pícaro', type: 'reaction' },
+      { name: 'Golpe Astuto (Cunning Strike 5.5e)', description: 'Puedes renunciar a dados de furtivo para derribar, desarmar, retirarte o envenenar.', level: 5, className: 'Pícaro', type: 'passive' },
       { name: 'Ataque Furtivo (3d6)', description: 'El daño de tu ataque furtivo asciende a 3d6.', level: 5, className: 'Pícaro', type: 'passive' }
     ],
     6: [
@@ -480,6 +489,7 @@ export const CLASS_FEATURES_BY_LEVEL: Record<string, Record<number, ClassFeature
     ],
     7: [
       { name: 'Evasión', description: 'En tiradas de salvación de Destreza, no recibes daño si tienes éxito y la mitad si fallas.', level: 7, className: 'Pícaro', type: 'passive' },
+      { name: 'Talento Fiable (Reliable Talent 5.5e)', description: 'En 5.5e se obtiene a nivel 7: cualquier tirada menor a 10 con habilidad competente se convierte en 10.', level: 7, className: 'Pícaro', type: 'passive' },
       { name: 'Ataque Furtivo (4d6)', description: 'El daño de tu ataque furtivo asciende a 4d6.', level: 7, className: 'Pícaro', type: 'passive' }
     ],
     8: [
@@ -492,7 +502,6 @@ export const CLASS_FEATURES_BY_LEVEL: Record<string, Record<number, ClassFeature
       { name: 'Mejora de Característica / Dote Adicional', description: 'El pícaro obtiene una mejora adicional en nivel 10.', level: 10, className: 'Pícaro', type: 'asi' }
     ],
     11: [
-      { name: 'Talento Fiable (Reliable Talent)', description: 'Cualquier tirada de d20 con una habilidad en la que seas competente no puede ser menor a 10.', level: 11, className: 'Pícaro', type: 'passive' },
       { name: 'Ataque Furtivo (6d6)', description: 'El daño de tu ataque furtivo asciende a 6d6.', level: 11, className: 'Pícaro', type: 'passive' }
     ],
     20: [
@@ -509,7 +518,7 @@ export const CLASS_FEATURES_BY_LEVEL: Record<string, Record<number, ClassFeature
       { name: 'Canción de Descanso (d6)', description: 'Tú y tus aliados recuperáis 1d6 PG adicionales al gastar dados de golpe en descanso corto.', level: 2, className: 'Bardo', type: 'passive' }
     ],
     3: [
-      { name: 'Colegio Bárdico (Subclase)', description: 'Eliges tu colegio (Sabiduría, Valor, Espadas, Elocuencia, etc.).', level: 3, className: 'Bardo', type: 'passive' },
+      { name: 'Colegio Bárdico (Subclase 5.5e)', description: 'Eliges tu colegio a nivel 3 (Conocimiento, Valor, Espadas, Danza, Glamour, Elocuencia, etc.).', level: 3, className: 'Bardo', type: 'passive' },
       { name: 'Pericia (Expertise)', description: 'Duplicas la competencia en 2 habilidades.', level: 3, className: 'Bardo', type: 'passive' }
     ],
     4: [
@@ -520,7 +529,7 @@ export const CLASS_FEATURES_BY_LEVEL: Record<string, Record<number, ClassFeature
       { name: 'Inspiración Bárdica (d8)', description: 'El dado de inspiración asciende a 1d8.', level: 5, className: 'Bardo', type: 'bonus_action' }
     ],
     10: [
-      { name: 'Secretos Mágicos', description: 'Eliges dos conjuros de cualquier clase y los añades a tu lista de bardo.', level: 10, className: 'Bardo', type: 'spellcasting' },
+      { name: 'Secretos Mágicos', description: 'Eliges dos conjuros de Clérigo, Druida o Mago y los añades a tu preparación diaria.', level: 10, className: 'Bardo', type: 'spellcasting' },
       { name: 'Inspiración Bárdica (d10)', description: 'El dado de inspiración asciende a 1d10.', level: 10, className: 'Bardo', type: 'bonus_action' }
     ],
     20: [
@@ -529,29 +538,138 @@ export const CLASS_FEATURES_BY_LEVEL: Record<string, Record<number, ClassFeature
   },
   Clérigo: {
     1: [
-      { name: 'Dominio Divino (Subclase)', description: 'Eliges el dominio de tu deidad (Vida, Luz, Guerra, Tempestad, etc.).', level: 1, className: 'Clérigo', type: 'passive' },
-      { name: 'Lanzamiento de Conjuros Divinos', description: 'Preparas conjuros de la lista de clérigo utilizando Sabiduría.', level: 1, className: 'Clérigo', type: 'spellcasting' }
+      { name: 'Orden Divino (Divine Order 5.5e)', description: 'Eliges Protector (armaduras pesadas y armas marciales) o Taumaturgo (truco adicional y SAB a pruebas de Arcanos/Religión).', level: 1, className: 'Clérigo', type: 'passive' },
+      { name: 'Lanzamiento de Conjuros Divinos', description: 'Preparas conjuros de la lista completa de clérigo utilizando Sabiduría tras descanso largo.', level: 1, className: 'Clérigo', type: 'spellcasting' }
     ],
     2: [
-      { name: 'Canalizar Divinidad (1 uso)', description: 'Canalizas energía sagrada para Expulsar Muertos Vivientes y activar el poder de tu dominio.', level: 2, className: 'Clérigo', type: 'action' }
+      { name: 'Canalizar Divinidad (2 usos)', description: 'Canalizas energía sagrada para Expulsar Muertos Vivientes y activar Chispa Divina (curar o dañar 1d8+SAB).', level: 2, className: 'Clérigo', type: 'action' }
     ],
     3: [
+      { name: 'Dominio Divino (Subclase 5.5e)', description: 'Eliges tu dominio sagrado a nivel 3 (Vida, Luz, Guerra, Forja, etc.).', level: 3, className: 'Clérigo', type: 'passive' },
       { name: 'Conjuros de Nivel 2', description: 'Acceso a espacios de conjuro de nivel 2.', level: 3, className: 'Clérigo', type: 'spellcasting' }
     ],
     4: [
       { name: 'Mejora de Característica / Dote', description: 'Aumenta una puntuación en +2, dos en +1, o elige una Dote.', level: 4, className: 'Clérigo', type: 'asi' }
     ],
     5: [
-      { name: 'Destruir Muertos Vivientes (VD 1/2)', description: 'Cuando un muerto viviente falla la salvación contra Expulsar, es destruido al instante si su VD es 1/2 o menor.', level: 5, className: 'Clérigo', type: 'action' }
+      { name: 'Castigar Muertos Vivientes (Smite Undead 5.5e)', description: 'Los muertos vivientes que fallan Expulsar sufren daño radiante directo según Sabiduría.', level: 5, className: 'Clérigo', type: 'action' },
+      { name: 'Conjuros de Nivel 3', description: 'Acceso a espacios de conjuro de nivel 3.', level: 5, className: 'Clérigo', type: 'spellcasting' }
     ],
     6: [
-      { name: 'Canalizar Divinidad (2 usos)', description: 'Ganas un segundo uso de Canalizar Divinidad por descanso.', level: 6, className: 'Clérigo', type: 'action' }
+      { name: 'Rasgo de Dominio Divino', description: 'Poder intermedio de tu dominio sagrado.', level: 6, className: 'Clérigo', type: 'passive' },
+      { name: 'Canalizar Divinidad (3 usos)', description: 'Ganas un tercer uso de Canalizar Divinidad por descanso.', level: 6, className: 'Clérigo', type: 'action' }
+    ],
+    7: [
+      { name: 'Golpes Bendecidos (Blessed Strikes)', description: 'Elige entre Golpe Divino (1d8 radiante/necrótico extra en armas) o Lanzamiento Potenciado (+SAB a trucos).', level: 7, className: 'Clérigo', type: 'passive' },
+      { name: 'Conjuros de Nivel 4', description: 'Acceso a espacios de conjuro de nivel 4.', level: 7, className: 'Clérigo', type: 'spellcasting' }
+    ],
+    8: [
+      { name: 'Mejora de Característica / Dote', description: 'Aumenta una puntuación en +2, dos en +1, o elige una Dote.', level: 8, className: 'Clérigo', type: 'asi' }
+    ],
+    9: [
+      { name: 'Conjuros de Nivel 5', description: 'Acceso a espacios de conjuro de nivel 5.', level: 9, className: 'Clérigo', type: 'spellcasting' }
     ],
     10: [
-      { name: 'Intervención Divina', description: 'Imploras la ayuda directa de tu dios mediante una tirada de d100.', level: 10, className: 'Clérigo', type: 'action' }
+      { name: 'Intervención Divina Garantizada (5.5e)', description: 'En 5.5e ya no tiras d100: como acción mágica eliges cualquier conjuro de clérigo de nivel 5 o menor sin componentes ni espacios, con éxito garantizado.', level: 10, className: 'Clérigo', type: 'action' }
     ],
     20: [
-      { name: 'Intervención Divina Garantizada', description: 'Tu petición de Intervención Divina tiene éxito automáticamente sin necesidad de tirar dados.', level: 20, className: 'Clérigo', type: 'action' }
+      { name: 'Intervención Divina Superior', description: 'Tu Intervención Divina puede lanzar incluso conjuros de nivel 8 o Deseo.', level: 20, className: 'Clérigo', type: 'action' }
+    ]
+  },
+  Bárbaro: {
+    1: [
+      { name: 'Furia (Rage)', description: 'Ventaja en pruebas y salvaciones de Fuerza, bonificador de daño (+2 a +4) y resistencia a daño contundente, perforante y cortante.', level: 1, className: 'Bárbaro', type: 'bonus_action' },
+      { name: 'Defensa sin Armadura', description: 'Sin armadura, tu CA es 10 + mod. Destreza + mod. Constitución (puedes llevar escudo).', level: 1, className: 'Bárbaro', type: 'passive' },
+      { name: 'Dominio de Armas (Weapon Mastery)', description: 'Puedes usar propiedades tácticas de maestría de 2 armas.', level: 1, className: 'Bárbaro', type: 'passive' }
+    ],
+    2: [
+      { name: 'Ataque Temerario (Reckless Attack)', description: 'Ventaja en ataques cuerpo a cuerpo con Fuerza; ataques en tu contra tienen ventaja hasta tu siguiente turno.', level: 2, className: 'Bárbaro', type: 'passive' },
+      { name: 'Sentido del Peligro (Danger Sense)', description: 'Ventaja en tiradas de salvación de Destreza contra efectos que puedas ver.', level: 2, className: 'Bárbaro', type: 'passive' }
+    ],
+    3: [
+      { name: 'Senda Primitiva (Subclase 5.5e)', description: 'Eliges tu senda bárbara a nivel 3 (Berséker, Corazón Salvaje, Árbol del Mundo, Celo, etc.).', level: 3, className: 'Bárbaro', type: 'passive' }
+    ],
+    4: [
+      { name: 'Mejora de Característica / Dote', description: 'Aumenta una puntuación en +2, dos en +1, o elige una Dote.', level: 4, className: 'Bárbaro', type: 'asi' }
+    ],
+    5: [
+      { name: 'Ataque Adicional', description: 'Puedes atacar dos veces al usar la acción de Atacar.', level: 5, className: 'Bárbaro', type: 'action' },
+      { name: 'Movimiento Rápido', description: 'Tu velocidad al caminar aumenta en +10 pies sin armadura pesada.', level: 5, className: 'Bárbaro', type: 'passive' }
+    ],
+    7: [
+      { name: 'Instinto Salvaje', description: 'Ventaja en tiradas de Iniciativa y puedes actuar en el asalto si entras en Furia al inicio.', level: 7, className: 'Bárbaro', type: 'passive' }
+    ],
+    20: [
+      { name: 'Campeón Primordial', description: 'Tus puntuaciones de Fuerza y Constitución aumentan en +4 (máximo 25) y tus usos de Furia son ilimitados.', level: 20, className: 'Bárbaro', type: 'passive' }
+    ]
+  },
+  Brujo: {
+    1: [
+      { name: 'Magia del Pacto', description: 'Espacios de conjuro de nivel máximo que se recargan tras un Descanso Corto o Largo.', level: 1, className: 'Brujo', type: 'spellcasting' },
+      { name: 'Invocaciones Sobrenaturales (1 invocación)', description: 'En 5.5e comienzas con 1 invocación sobrenatural a tu elección desde nivel 1.', level: 1, className: 'Brujo', type: 'passive' }
+    ],
+    2: [
+      { name: 'Astucia Mágica (Magical Cunning 5.5e)', description: 'Una vez al día en 1 minuto recuperas la mitad de tus espacios de magia del pacto.', level: 2, className: 'Brujo', type: 'action' }
+    ],
+    3: [
+      { name: 'Patrón Sobrenatural (Subclase 5.5e)', description: 'Consagras tu pacto con un patrón a nivel 3 (Archifeérico, Infernal, Primigenio, Celestial, Genio, etc.).', level: 3, className: 'Brujo', type: 'passive' }
+    ],
+    4: [
+      { name: 'Mejora de Característica / Dote', description: 'Aumenta una puntuación en +2, dos en +1, o elige una Dote.', level: 4, className: 'Brujo', type: 'asi' }
+    ],
+    11: [
+      { name: 'Arcano Místico (Nivel 6)', description: 'Eliges un conjuro de nivel 6 para lanzarlo 1 vez por descanso largo sin gastar espacio.', level: 11, className: 'Brujo', type: 'spellcasting' }
+    ],
+    20: [
+      { name: 'Maestro del Pacto (Eldritch Master)', description: 'En 1 minuto puedes recuperar todos tus espacios de pacto gastados.', level: 20, className: 'Brujo', type: 'action' }
+    ]
+  },
+  Explorador: {
+    1: [
+      { name: 'Lanzamiento de Conjuros (5.5e)', description: 'Preparas conjuros de la lista de explorador desde nivel 1 utilizando Sabiduría.', level: 1, className: 'Explorador', type: 'spellcasting' },
+      { name: 'Dominio de Armas (Weapon Mastery)', description: 'Puedes usar propiedades tácticas de maestría de 2 armas.', level: 1, className: 'Explorador', type: 'passive' },
+      { name: 'Marca del Cazador (Hunter\'s Mark)', description: 'Puedes lanzar Marca del cazador 2 veces al día sin gastar espacio de conjuro.', level: 1, className: 'Explorador', type: 'bonus_action' }
+    ],
+    2: [
+      { name: 'Estilo de Combate', description: 'Especialización marcial (Tiro con arco, Combate con dos armas, Defensa, Duelo).', level: 2, className: 'Explorador', type: 'passive' }
+    ],
+    3: [
+      { name: 'Arquetipo de Explorador (Subclase 5.5e)', description: 'Eliges tu arquetipo a nivel 3 (Cazador, Señor de las Bestias, Acechador Sombrío, Nómada Feérico, etc.).', level: 3, className: 'Explorador', type: 'passive' }
+    ],
+    4: [
+      { name: 'Mejora de Característica / Dote', description: 'Aumenta una puntuación en +2, dos en +1, o elige una Dote.', level: 4, className: 'Explorador', type: 'asi' }
+    ],
+    5: [
+      { name: 'Ataque Adicional', description: 'Puedes atacar dos veces al realizar la acción de Atacar.', level: 5, className: 'Explorador', type: 'action' }
+    ],
+    20: [
+      { name: 'Asesino de Enemigos (Foe Slayer)', description: 'El dado de daño adicional de Marca del cazador asciende a 1d10.', level: 20, className: 'Explorador', type: 'passive' }
+    ]
+  },
+  Hechicero: {
+    1: [
+      { name: 'Lanzamiento de Conjuros', description: 'Preparas conjuros innatos utilizando Carisma.', level: 1, className: 'Hechicero', type: 'spellcasting' },
+      { name: 'Hechicería Innata (Innate Sorcery 5.5e)', description: 'Como acción adicional por 1 minuto: ventaja en tiradas de ataque de conjuros de hechicero y +1 a tu CD de salvación (2 usos por descanso largo).', level: 1, className: 'Hechicero', type: 'bonus_action' }
+    ],
+    2: [
+      { name: 'Fuente de Magia', description: 'Posees Puntos de Hechicería iguales a tu nivel para transformar en espacios o recargar.', level: 2, className: 'Hechicero', type: 'passive' },
+      { name: 'Metamagia (2 opciones)', description: 'Aprendes 2 opciones de Metamagia para alterar tus conjuros (Acelerar, Cuidadoso, Sutil, Transmutado, etc.).', level: 2, className: 'Hechicero', type: 'passive' }
+    ],
+    3: [
+      { name: 'Origen Hechiceresco (Subclase 5.5e)', description: 'Eliges tu origen a nivel 3 (Dracónico, Magia Salvaje, Mente Aberrante, Alma Mecánica, Alma Divina, Tormenta).', level: 3, className: 'Hechicero', type: 'passive' },
+      { name: 'Conjuros de Nivel 2', description: 'Acceso a espacios de conjuro de nivel 2.', level: 3, className: 'Hechicero', type: 'spellcasting' }
+    ],
+    4: [
+      { name: 'Mejora de Característica / Dote', description: 'Aumenta una puntuación en +2, dos en +1, o elige una Dote.', level: 4, className: 'Hechicero', type: 'asi' }
+    ],
+    5: [
+      { name: 'Restauración Hechiceresca (5.5e)', description: 'Recuperas puntos de hechicería gastados al terminar un Descanso Corto.', level: 5, className: 'Hechicero', type: 'passive' }
+    ],
+    7: [
+      { name: 'Hechicería Encarnada (Sorcery Incarnate 5.5e)', description: 'Puedes activar Hechicería Innata con 2 Puntos de Hechicería y aplicar hasta 2 opciones de Metamagia simultáneas.', level: 7, className: 'Hechicero', type: 'passive' }
+    ],
+    20: [
+      { name: 'Apoteosis Arcana', description: 'Durante Hechicería Innata puedes aplicar una opción de Metamagia en cada turno sin gastar puntos.', level: 20, className: 'Hechicero', type: 'passive' }
     ]
   }
 };
@@ -676,9 +794,13 @@ export interface LevelUpValidationResult {
 
 /**
  * Valida si un personaje puede subir de nivel en una clase específica
- * considerando la regla de campaña (Catch-Up al 50%) y los PX acumulados.
+ * considerando la regla de campaña (Catch-Up al 50%), prerrequisitos de características (13+) y los PX acumulados.
  */
-export function validateLevelUp(character: Character, rawTargetClass: string): LevelUpValidationResult {
+export function validateLevelUp(
+  character: Character,
+  rawTargetClass: string,
+  options: { ignorePrerequisites?: boolean } = {}
+): LevelUpValidationResult {
   const targetClass = normalizeClassName(rawTargetClass);
   const classes = getCharacterClasses(character);
   const primary = getPrimaryClassEntry(classes);
@@ -722,11 +844,25 @@ export function validateLevelUp(character: Character, rawTargetClass: string): L
   const xpCost = costResult.xpCost;
   const missingXp = Math.max(0, xpCost - currentXp);
   const remainingXpAfterLevelUp = Math.max(0, currentXp - xpCost);
-  const canLevelUp = currentXp >= xpCost;
+  let canLevelUp = currentXp >= xpCost;
 
   let reason: string | undefined;
   if (!canLevelUp) {
     reason = `Puntos de Experiencia insuficientes. Necesitas ${xpCost.toLocaleString()} PX y posees ${currentXp.toLocaleString()} PX (faltan ${missingXp.toLocaleString()} PX).`;
+  }
+
+  // Validación oficial de prerrequisitos de multiclase (13+ en clase actual y nueva)
+  if (isNewMulticlass && !options.ignorePrerequisites && character.ability_scores) {
+    const prereqs = checkMulticlassPrerequisites(
+      character.ability_scores,
+      classes.map(c => c.class),
+      targetClass
+    );
+    if (!prereqs.meetsPrerequisites) {
+      canLevelUp = false;
+      const prereqReason = `No cumples los prerrequisitos oficiales de multiclase (característica 13+): ${prereqs.missingRequirements.join('; ')}.`;
+      reason = reason ? `${reason} Además: ${prereqReason}` : prereqReason;
+    }
   }
 
   return {
@@ -751,6 +887,7 @@ export function validateLevelUp(character: Character, rawTargetClass: string): L
 export interface LevelUpOptions {
   hpMethod?: 'average' | 'roll' | 'manual';
   rolledHp?: number;
+  ignorePrerequisites?: boolean;
 }
 
 export interface LevelUpDiff {
@@ -792,7 +929,7 @@ export function previewLevelUp(
   options: LevelUpOptions = {}
 ): LevelUpPreviewResult {
   const targetClass = normalizeClassName(rawTargetClass);
-  const validation = validateLevelUp(character, targetClass);
+  const validation = validateLevelUp(character, targetClass, options);
 
   const classes = getCharacterClasses(character);
   const hitDieInfo = getClassHitDie(targetClass);

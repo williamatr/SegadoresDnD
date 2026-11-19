@@ -33,9 +33,20 @@ import {
   type CampaignCharacterPreview
 } from '@/lib/campaign/characters';
 import { CharacterSheet, type CharacterSheetTab } from '@segadores/character-sheet';
-import type { Character, ActiveEffect, DeathSaves, CharacterPersonality } from '@segadores/dnd-core';
+import {
+  type Character,
+  type ActiveEffect,
+  type DeathSaves,
+  type CharacterPersonality,
+  type InventoryItem,
+  consumeInventoryItem,
+  dropInventoryItem,
+  useItemCharges,
+  rechargeItemCharges
+} from '@segadores/dnd-core';
 import { createInjuryActiveEffect } from '@segadores/dnd-core';
 import { DmInvitationsConsole } from '@/components/portal/dm-invitations-console';
+import { DmItemDistributorModal } from '@/components/portal/dm-item-distributor-modal';
 import type { AdminPlayerItem } from '@/app/api/admin/invitations/route';
 
 export interface PortalDashboardProps {
@@ -70,6 +81,44 @@ export function PortalDashboard({
   const defaultCharSlug = player?.assigned_character_slug || (isDm ? 'zuma' : 'alizar');
   const [selectedSlug, setSelectedSlug] = useState<string>(defaultCharSlug);
   const [activeSheetTab, setActiveSheetTab] = useState<CharacterSheetTab>('stats');
+
+  // Estado para el Distribuidor de Objetos del DM y el Baúl Dinámico
+  const [isDmDistributorOpen, setIsDmDistributorOpen] = useState(false);
+  const [vaultItems, setVaultItems] = useState<InventoryItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('segadores_campaign_vault_items');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return [
+      {
+        slug: 'pocion-de-curacion-mayor',
+        name: 'Poción de curación mayor',
+        category: 'consumable',
+        qty: 4,
+        equipped: false,
+        requires_attunement: false,
+        attuned: false,
+        notes: 'Recupera 4d4 + 4 puntos de golpe al beberla.',
+        tags: ['pocion', 'consumible']
+      },
+      {
+        slug: 'raciones-de-campana',
+        name: 'Provisiones de Ración',
+        category: 'gear',
+        qty: 18,
+        equipped: false,
+        requires_attunement: false,
+        attuned: false,
+        notes: 'Alimento de viaje preservado para la expedición de la compañía.'
+      }
+    ];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('segadores_campaign_vault_items', JSON.stringify(vaultItems));
+    } catch {}
+  }, [vaultItems]);
 
   // Estado de sincronización en tiempo real con Supabase
   const [syncStatus, setSyncStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
@@ -326,6 +375,15 @@ export function PortalDashboard({
     }));
   };
 
+  const handleUpdateWeaponTacticalState = (itemSlug: string, nextState: Character['inventory'][number]['tacticalState']) => {
+    updateCurrentCharacter(c => ({
+      ...c,
+      inventory: (c.inventory || []).map(it =>
+        it.slug === itemSlug ? { ...it, tacticalState: nextState } : it
+      )
+    }));
+  };
+
   const handleTogglePreparedSpell = (spellName: string) => {
     updateCurrentCharacter(c => {
       const current = c.prepared_spells || [];
@@ -335,6 +393,28 @@ export function PortalDashboard({
         prepared_spells: isAlreadyPrepared
           ? current.filter(s => s !== spellName)
           : [...current, spellName]
+      };
+    });
+  };
+
+  const handleLearnSpell = (spellName: string) => {
+    updateCurrentCharacter(c => {
+      const known = c.known_spells || [];
+      if (known.some(s => s.toLowerCase() === spellName.toLowerCase())) return c;
+      return {
+        ...c,
+        known_spells: [...known, spellName]
+      };
+    });
+  };
+
+  const handleForgetSpell = (spellName: string) => {
+    updateCurrentCharacter(c => {
+      const lower = spellName.toLowerCase();
+      return {
+        ...c,
+        known_spells: (c.known_spells || []).filter(s => s.toLowerCase() !== lower),
+        prepared_spells: (c.prepared_spells || []).filter(s => s.toLowerCase() !== lower)
       };
     });
   };
@@ -424,6 +504,184 @@ export function PortalDashboard({
     const effect = createInjuryActiveEffect(table, d20, 'Sistema de Heridas');
     if (effect) {
       handleApplyEffect(effect);
+    }
+  };
+
+  // Objetivos disponibles para transferir objetos (compañeros de aventura + baúl comunal)
+  const availableTransferTargets = [
+    ...CAMPAIGN_CHARACTERS
+      .filter(c => c.slug !== selectedSlug)
+      .map(c => ({ slug: c.slug, name: charactersMap[c.slug]?.name || c.name, isVault: false })),
+    { slug: 'campaign_vault', name: 'Baúl Comunal de la Compañía', isVault: true }
+  ];
+
+  const handleTransferItem = async (itemSlug: string, targetSlug: string, qty: number) => {
+    try {
+      const res = await fetch('/api/inventory/transfer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sourceSlug: selectedSlug,
+          targetSlug,
+          itemSlug,
+          qty
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Error al transferir el objeto');
+      }
+
+      if (data.sourceInventory) {
+        setCharactersMap(prev => {
+          const updated = {
+            ...prev,
+            [selectedSlug]: {
+              ...prev[selectedSlug],
+              inventory: data.sourceInventory
+            }
+          };
+          if (targetSlug !== 'campaign_vault' && data.targetInventory && updated[targetSlug]) {
+            updated[targetSlug] = {
+              ...updated[targetSlug],
+              inventory: data.targetInventory
+            };
+          }
+          return updated;
+        });
+
+        updateCurrentCharacter(c => ({
+          ...c,
+          inventory: data.sourceInventory
+        }));
+      }
+
+      if (targetSlug === 'campaign_vault' && data.targetInventory) {
+        setVaultItems(data.targetInventory);
+      }
+    } catch (err: any) {
+      console.error('[handleTransferItem] Error:', err);
+      throw err;
+    }
+  };
+
+  const handleWithdrawFromVault = async (itemSlug: string, targetSlug: string = selectedSlug, qty: number = 1) => {
+    try {
+      const res = await fetch('/api/inventory/transfer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sourceSlug: 'campaign_vault',
+          targetSlug,
+          itemSlug,
+          qty
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Error al retirar el objeto del baúl');
+      }
+
+      if (data.sourceInventory) {
+        setVaultItems(data.sourceInventory);
+      }
+
+      if (data.targetInventory) {
+        setCharactersMap(prev => {
+          const updated = {
+            ...prev,
+            [targetSlug]: {
+              ...prev[targetSlug],
+              inventory: data.targetInventory
+            }
+          };
+          return updated;
+        });
+
+        if (targetSlug === selectedSlug) {
+          updateCurrentCharacter(c => ({
+            ...c,
+            inventory: data.targetInventory
+          }));
+        }
+      }
+    } catch (err: any) {
+      console.error('[handleWithdrawFromVault] Error:', err);
+      alert(err.message || 'Error al retirar el objeto del baúl comunal');
+    }
+  };
+
+  const handleConsumeItem = (itemSlug: string) => {
+    try {
+      const currentInv = activeCharRecord.inventory || [];
+      const res = consumeInventoryItem(currentInv, itemSlug);
+      updateCurrentCharacter(c => ({
+        ...c,
+        inventory: res.inventory
+      }));
+    } catch (err) {
+      console.error('[handleConsumeItem] Error:', err);
+    }
+  };
+
+  const handleDropItem = (itemSlug: string, qty: number) => {
+    try {
+      const currentInv = activeCharRecord.inventory || [];
+      const res = dropInventoryItem(currentInv, itemSlug, qty);
+      updateCurrentCharacter(c => ({
+        ...c,
+        inventory: res.inventory
+      }));
+    } catch (err) {
+      console.error('[handleDropItem] Error:', err);
+    }
+  };
+
+  const handleUpdateItemCharges = (itemSlug: string, delta: number) => {
+    try {
+      const currentInv = activeCharRecord.inventory || [];
+      let res;
+      if (delta < 0) {
+        res = useItemCharges(currentInv, itemSlug, Math.abs(delta));
+      } else {
+        res = rechargeItemCharges(currentInv, itemSlug, delta);
+      }
+      updateCurrentCharacter(c => ({
+        ...c,
+        inventory: res.inventory
+      }));
+    } catch (err) {
+      console.error('[handleUpdateItemCharges] Error:', err);
+    }
+  };
+
+  const handleItemGranted = (targetSlug: string, item: any, qty: number) => {
+    if (targetSlug === 'campaign_vault' || targetSlug === 'vault') {
+      setVaultItems(prev => {
+        const existingIndex = prev.findIndex(i => i.slug === item.slug);
+        if (existingIndex >= 0) {
+          return prev.map((it, idx) => (idx === existingIndex ? { ...it, qty: it.qty + qty } : it));
+        }
+        return [...prev, { ...item, qty, equipped: false, attuned: false }];
+      });
+    } else {
+      setCharactersMap(prev => {
+        const targetChar = prev[targetSlug];
+        if (!targetChar) return prev;
+        const currentInv = targetChar.inventory || [];
+        const existingIndex = currentInv.findIndex(i => i.slug === item.slug);
+        let newInv: InventoryItem[];
+        if (existingIndex >= 0) {
+          newInv = currentInv.map((it, idx) => (idx === existingIndex ? { ...it, qty: it.qty + qty } : it));
+        } else {
+          newInv = [...currentInv, { ...item, qty, equipped: false, attuned: false }];
+        }
+        const updatedChar = { ...targetChar, inventory: newInv };
+        if (targetSlug === selectedSlug) {
+          updateCurrentCharacter(() => updatedChar);
+        }
+        return { ...prev, [targetSlug]: updatedChar };
+      });
     }
   };
 
@@ -743,6 +1001,8 @@ export function PortalDashboard({
             onToggleAttunement={handleToggleAttunement}
             onToggleEquipped={handleToggleEquipped}
             onTogglePreparedSpell={handleTogglePreparedSpell}
+            onLearnSpell={handleLearnSpell}
+            onForgetSpell={handleForgetSpell}
             onApplyEffect={handleApplyEffect}
             onRemoveEffect={handleRemoveEffect}
             onUpdatePersonalityField={handleUpdatePersonalityField}
@@ -751,6 +1011,12 @@ export function PortalDashboard({
             onLongRest={handleLongRest}
             onLevelUp={handleLevelUp}
             onTriggerInjuryTable={handleTriggerInjuryTable}
+            onTransferItem={handleTransferItem}
+            onConsumeItem={handleConsumeItem}
+            onDropItem={handleDropItem}
+            onUpdateItemCharges={handleUpdateItemCharges}
+            onUpdateWeaponTacticalState={handleUpdateWeaponTacticalState}
+            availableTransferTargets={availableTransferTargets}
           />
         </section>
 
@@ -758,16 +1024,29 @@ export function PortalDashboard({
         {activeSheetTab === 'inventory' && (
           <section className="p-6 rounded-sm bg-dnd-parchment text-dnd-ink border-2 border-dnd-border-antique dnd-notched space-y-4 shadow-md animate-in fade-in">
             <div className="space-y-1">
-              <div className="flex items-center justify-between pb-1">
+              <div className="flex items-center justify-between flex-wrap gap-2 pb-1">
                 <div className="flex items-center gap-2">
                   <Package className="w-5 h-5 text-dnd-gold" />
                   <h3 className="font-dnd-title font-bold text-base text-dnd-crimson uppercase tracking-wider">
                     Baúl de la Compañía (Tesoro y Provisiones Compartidas)
                   </h3>
                 </div>
-                <DndBadge variant="parchment" size="sm">
-                  campaign_vault
-                </DndBadge>
+
+                <div className="flex items-center gap-2">
+                  {activeRole === 'dm' && (
+                    <button
+                      type="button"
+                      onClick={() => setIsDmDistributorOpen(true)}
+                      className="px-3 py-1.5 rounded-sm bg-dnd-crimson border-2 border-dnd-gold text-white font-dnd-title font-bold text-xs uppercase tracking-wider hover:bg-dnd-crimson-hover shadow-md flex items-center gap-1.5 transition"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-dnd-gold" />
+                      <span>Adicionar Objetos (DM)</span>
+                    </button>
+                  )}
+                  <DndBadge variant="parchment" size="sm">
+                    campaign_vault
+                  </DndBadge>
+                </div>
               </div>
               <TaperedRule variant="crimson" />
             </div>
@@ -783,20 +1062,73 @@ export function PortalDashboard({
                 <span className="text-base font-dnd-title font-bold text-dnd-ink">380 pp</span>
               </div>
               <div className="p-3 rounded-sm bg-dnd-parchment-contrast border border-dnd-border-antique">
-                <span className="text-dnd-ink-muted font-dnd-title text-[10px] uppercase block">Pociones de Curación</span>
-                <span className="text-base font-dnd-title font-bold text-dnd-crimson">4 (Mayor)</span>
+                <span className="text-dnd-ink-muted font-dnd-title text-[10px] uppercase block">Pociones en Baúl</span>
+                <span className="text-base font-dnd-title font-bold text-dnd-crimson">
+                  {vaultItems.filter(i => i.category === 'consumable' || i.tags?.includes('pocion')).reduce((acc, i) => acc + i.qty, 0)} unidades
+                </span>
               </div>
               <div className="p-3 rounded-sm bg-dnd-parchment-contrast border border-dnd-border-antique">
-                <span className="text-dnd-ink-muted font-dnd-title text-[10px] uppercase block">Provisiones de Ración</span>
-                <span className="text-base font-dnd-title font-bold text-emerald-700 dark:text-emerald-400">18 Días</span>
+                <span className="text-dnd-ink-muted font-dnd-title text-[10px] uppercase block">Total Objetos Almacenados</span>
+                <span className="text-base font-dnd-title font-bold text-emerald-700 dark:text-emerald-400">
+                  {vaultItems.length} tipos ({vaultItems.reduce((acc, i) => acc + i.qty, 0)} items)
+                </span>
               </div>
+            </div>
+
+            {/* Inventario Real de Objetos en el Baúl */}
+            <div className="space-y-2 pt-2 border-t border-dnd-border-antique/80">
+              <h4 className="text-xs font-dnd-title font-bold text-dnd-crimson uppercase tracking-wide">
+                Contenido del Cofre Comunitario:
+              </h4>
+
+              {vaultItems.length === 0 ? (
+                <p className="text-xs text-dnd-ink-muted font-dnd-body italic py-2">
+                  El baúl comunal está vacío. Los aventureros pueden transferir provisiones y botín aquí usando &quot;Dar a...&quot;.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {vaultItems.map(item => (
+                    <div
+                      key={item.slug}
+                      className="p-2.5 rounded bg-dnd-parchment-contrast border border-dnd-border-antique flex flex-col justify-between gap-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-dnd-title font-bold text-xs text-dnd-ink">
+                          {item.name}
+                        </span>
+                        <span className="text-[10px] font-dnd-title font-bold px-1.5 py-0.5 rounded bg-dnd-parchment border border-dnd-border-antique text-dnd-crimson shrink-0">
+                          x{item.qty}
+                        </span>
+                      </div>
+                      {item.notes && (
+                        <p className="text-[11px] text-dnd-ink-muted font-dnd-body line-clamp-2 italic">
+                          {item.notes}
+                        </p>
+                      )}
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-dnd-border-antique/50">
+                        <span className="text-[10px] font-dnd-title text-dnd-terracotta uppercase tracking-wider block">
+                          • {item.category} •
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleWithdrawFromVault(item.slug, selectedSlug, 1)}
+                          className="px-2 py-0.5 rounded text-[10px] font-dnd-title font-bold bg-dnd-gold text-dnd-ink hover:bg-amber-400 border border-dnd-border-antique shadow-xs transition cursor-pointer shrink-0"
+                          title={`Retirar 1 unidad al inventario de ${activeCharRecord.name}`}
+                        >
+                          Tomar (1)
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {activeRole === 'dm' && (
               <div className="p-3 rounded-sm bg-dnd-crimson-surface border border-dnd-crimson text-dnd-crimson text-xs flex items-center justify-between animate-in fade-in font-dnd-body">
                 <span className="flex items-center gap-2">
                   <Lock className="w-3.5 h-3.5 text-dnd-crimson" />
-                  <strong>Vista DM Activa:</strong> Acceso al libro secreto de reparto y objetos no identificados de Phandalin.
+                  <strong>Vista DM Activa:</strong> Puedes otorgar cualquier objeto con copias infinitas pulsando &quot;Adicionar Objetos (DM)&quot;.
                 </span>
                 <span className="text-[10px] font-mono font-bold text-dnd-crimson">#dm-only</span>
               </div>
@@ -804,6 +1136,13 @@ export function PortalDashboard({
           </section>
         )}
       </main>
+
+      {/* Modal de Distribución del DM */}
+      <DmItemDistributorModal
+        isOpen={isDmDistributorOpen}
+        onClose={() => setIsDmDistributorOpen(false)}
+        onItemGranted={handleItemGranted}
+      />
 
       <Footer />
     </div>

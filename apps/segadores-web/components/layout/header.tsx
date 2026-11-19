@@ -19,7 +19,7 @@ export function Header() {
 
   return (
     <>
-      <header className="border-b-2 border-dnd-border-antique bg-dnd-leather-dark text-dnd-ink sticky top-0 z-40 shadow-xl">
+      <header className="border-b-2 border-dnd-border-antique bg-dnd-leather-dark text-dnd-on-leather sticky top-0 z-40 shadow-xl">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           {/* Logo Heráldico de Campaña */}
           <Link href="/" className="flex items-center gap-3 group">
@@ -27,7 +27,7 @@ export function Header() {
               <Swords className="w-5 h-5 text-dnd-gold" />
             </div>
             <div>
-              <span className="text-base font-bold tracking-wider text-dnd-ink font-dnd-title block leading-tight">
+              <span className="text-base font-bold tracking-wider text-dnd-on-leather font-dnd-title block leading-tight">
                 Segadores
               </span>
               <span className="text-[9px] text-dnd-gold font-dnd-title uppercase tracking-widest block">
@@ -48,7 +48,7 @@ export function Header() {
                   className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-dnd-title font-semibold uppercase tracking-wider transition ${
                     isActive
                       ? 'bg-dnd-crimson text-white border border-dnd-gold shadow-sm'
-                      : 'text-dnd-ink-muted hover:text-dnd-ink hover:bg-dnd-parchment-contrast'
+                      : 'text-dnd-on-leather-muted hover:text-dnd-on-leather hover:bg-white/10'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5 text-dnd-gold" />
@@ -59,7 +59,7 @@ export function Header() {
 
             <button
               onClick={() => setIsAboutOpen(true)}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-dnd-title font-semibold uppercase tracking-wider text-dnd-ink-muted hover:text-dnd-ink hover:bg-dnd-parchment-contrast transition"
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-dnd-title font-semibold uppercase tracking-wider text-dnd-on-leather-muted hover:text-dnd-on-leather hover:bg-white/10 transition"
             >
               <Info className="w-3.5 h-3.5 text-dnd-gold" />
               Acerca de
@@ -83,7 +83,7 @@ export function Header() {
             <ThemeToggle size="sm" />
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="p-2 rounded-sm text-dnd-ink-muted hover:text-dnd-ink hover:bg-dnd-parchment-contrast transition border border-transparent hover:border-dnd-gold/40"
+              className="p-2 rounded-sm text-dnd-on-leather-muted hover:text-dnd-on-leather hover:bg-white/10 transition border border-transparent hover:border-dnd-gold/40"
               aria-label="Abrir menú de navegación"
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -105,7 +105,7 @@ export function Header() {
                   className={`flex items-center gap-2.5 px-3 py-2 rounded-md text-xs font-dnd-title font-semibold uppercase tracking-wider ${
                     isActive
                       ? 'bg-dnd-crimson text-white border border-dnd-gold shadow-xs'
-                      : 'text-dnd-ink-muted hover:bg-dnd-parchment-contrast'
+                      : 'text-dnd-on-leather-muted hover:text-dnd-on-leather hover:bg-white/10'
                   }`}
                 >
                   <Icon className="w-4 h-4 text-dnd-gold" />
@@ -119,7 +119,7 @@ export function Header() {
                 setMobileMenuOpen(false);
                 setIsAboutOpen(true);
               }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-xs font-dnd-title font-semibold uppercase tracking-wider text-dnd-ink-muted hover:bg-dnd-parchment-contrast text-left"
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-xs font-dnd-title font-semibold uppercase tracking-wider text-dnd-on-leather-muted hover:text-dnd-on-leather hover:bg-white/10 text-left"
             >
               <Info className="w-4 h-4 text-dnd-gold" />
               Acerca de

@@ -7,7 +7,8 @@ import type {
   CharacterPersonality,
   InventoryItem,
   ClassResource,
-  EvaluatedCharacterState
+  EvaluatedCharacterState,
+  WeaponTacticalState
 } from '@segadores/dnd-core';
 
 export type CharacterSheetTab =
@@ -40,6 +41,8 @@ export interface CharacterSheetCallbacks {
   onToggleAttunement?: (itemSlug: string) => void;
   onToggleEquipped?: (itemSlug: string) => void;
   onTogglePreparedSpell?: (spellName: string) => void;
+  onLearnSpell?: (spellName: string, className?: string) => void;
+  onForgetSpell?: (spellName: string, className?: string) => void;
   onApplyEffect?: (effect: ActiveEffect) => void;
   onRemoveEffect?: (effectId: string) => void;
   onUpdatePersonalityField?: (field: keyof CharacterPersonality, value: string) => void;
@@ -49,6 +52,18 @@ export interface CharacterSheetCallbacks {
   onTriggerInjuryTable?: (table: 'A' | 'B') => void;
   onLevelUp?: (updatedCharacter: Character) => Promise<void> | void;
   onOpenLevelUp?: () => void;
+  // Acciones dinámicas de inventario:
+  onTransferItem?: (itemSlug: string, targetSlug: string, qty: number) => Promise<void> | void;
+  onConsumeItem?: (itemSlug: string) => Promise<void> | void;
+  onDropItem?: (itemSlug: string, qty: number) => Promise<void> | void;
+  onUpdateItemCharges?: (itemSlug: string, delta: number) => Promise<void> | void;
+  onUpdateWeaponTacticalState?: (itemSlug: string, nextState: WeaponTacticalState) => void;
+}
+
+export interface TransferTarget {
+  slug: string;
+  name: string;
+  isVault?: boolean;
 }
 
 export interface CharacterSheetProps extends CharacterSheetCallbacks {
@@ -58,6 +73,7 @@ export interface CharacterSheetProps extends CharacterSheetCallbacks {
   readOnly?: boolean;
   userRole?: 'dm' | 'player';
   viewerCharacterSlug?: string | null;
+  availableTransferTargets?: TransferTarget[];
   evaluatedState?: EvaluatedCharacterState;
   className?: string;
 }
@@ -67,5 +83,6 @@ export interface BaseViewProps extends CharacterSheetCallbacks {
   readOnly?: boolean;
   userRole?: 'dm' | 'player';
   viewerCharacterSlug?: string | null;
+  availableTransferTargets?: TransferTarget[];
   evaluatedState?: EvaluatedCharacterState;
 }

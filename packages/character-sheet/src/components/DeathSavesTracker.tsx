@@ -1,6 +1,10 @@
-import React, { useState } from 'react';
-import { Skull, CheckCircle2, RotateCcw, Dices, Sparkles } from 'lucide-react';
+import React from 'react';
+import { Skull, CheckCircle2, RotateCcw, Dices } from 'lucide-react';
 import type { DeathSaves } from '@segadores/dnd-core';
+import { useRollManager } from '../context/RollContext.ts';
+import { RollBoundary } from '../context/RollProvider.ts';
+import { InlineRollBadge } from './InlineRollBadge.ts';
+import { createRollId, evaluateDeathSaveOutcome } from '../utils/rollUtils.ts';
 
 interface DeathSavesTrackerProps {
   deathSaves: DeathSaves;
@@ -8,55 +12,71 @@ interface DeathSavesTrackerProps {
   readOnly?: boolean;
 }
 
-export function DeathSavesTracker({
+const DEATH_SAVES_SOURCE_ID = 'core:death-saves';
+
+export function DeathSavesTracker(props: DeathSavesTrackerProps) {
+  return (
+    <RollBoundary>
+      <DeathSavesTrackerContent {...props} />
+    </RollBoundary>
+  );
+}
+
+function DeathSavesTrackerContent({
   deathSaves,
   onUpdateDeathSaves,
   readOnly = false
 }: DeathSavesTrackerProps) {
+  const { openTabletopRoll, publishRollResult, dismissSourceResult } = useRollManager();
   const successes = Math.min(3, Math.max(0, deathSaves.successes || 0));
   const failures = Math.min(3, Math.max(0, deathSaves.failures || 0));
-  const [showPhysicalEntry, setShowPhysicalEntry] = useState(false);
-  const [selectedPhysicalD20, setSelectedPhysicalD20] = useState<number | null>(null);
-  const [lastRollMessage, setLastRollMessage] = useState<string | null>(null);
 
-  const applyRollResult = (val: number, isPhysical: boolean) => {
+  const applyRollResult = (val: number, mode: 'digital' | 'tabletop') => {
     if (readOnly) return;
-    if (val === 1) {
-      onUpdateDeathSaves?.({
-        ...deathSaves,
-        failures: Math.min(3, failures + 2)
-      });
-      setLastRollMessage(`d20: ${val} (💀 Pifia: +2 fallos)${isPhysical ? ' · Mesa' : ' · Digital'}`);
-    } else if (val >= 2 && val <= 9) {
-      onUpdateDeathSaves?.({
-        ...deathSaves,
-        failures: Math.min(3, failures + 1)
-      });
-      setLastRollMessage(`d20: ${val} (❌ Fallo: +1 fallo)${isPhysical ? ' · Mesa' : ' · Digital'}`);
-    } else if (val >= 10 && val <= 19) {
-      onUpdateDeathSaves?.({
-        ...deathSaves,
-        successes: Math.min(3, successes + 1)
-      });
-      setLastRollMessage(`d20: ${val} (✅ Éxito: +1 éxito)${isPhysical ? ' · Mesa' : ' · Digital'}`);
-    } else if (val === 20) {
-      onUpdateDeathSaves?.({
-        ...deathSaves,
-        successes: 3
-      });
-      setLastRollMessage(`d20: 20 (✨ ¡Crítico! Estabilizado)${isPhysical ? ' · Mesa' : ' · Digital'}`);
-    }
+    const evaluation = evaluateDeathSaveOutcome({ successes, failures }, val);
+    onUpdateDeathSaves?.(evaluation.nextDeathSaves);
+
+    const entry = {
+      id: createRollId('ds'),
+      sourceId: DEATH_SAVES_SOURCE_ID,
+      title: 'Salvación contra la Muerte',
+      subtitle: 'CD 10 (1d20 sin modificadores)',
+      mode,
+      category: 'death_save' as const,
+      timestamp: Date.now(),
+      d20: Math.max(1, Math.min(20, Math.round(val))),
+      diceFormula: '1d20',
+      total: Math.max(1, Math.min(20, Math.round(val))),
+      isCrit: evaluation.isCrit,
+      isFumble: evaluation.isFumble,
+      outcomeLabel: evaluation.outcomeLabel
+    };
+
+    publishRollResult(entry);
+    return entry;
   };
 
   const handleRollDigital = () => {
     const val = Math.floor(Math.random() * 20) + 1;
-    applyRollResult(val, false);
+    applyRollResult(val, 'digital');
   };
 
-  const handleApplyPhysical = (val: number) => {
-    setSelectedPhysicalD20(val);
-    applyRollResult(val, true);
-    setShowPhysicalEntry(false);
+  const handleOpenTabletopDeathSave = () => {
+    if (readOnly) return;
+    openTabletopRoll({
+      sourceId: DEATH_SAVES_SOURCE_ID,
+      title: 'Salvación contra la Muerte',
+      subtitle: `Éxitos actuales: ${successes}/3 · Fallos: ${failures}/3`,
+      badge: '1d20 · CD 10',
+      kind: 'death_save',
+      category: 'death_save',
+      showCritBadges: true,
+      confirmButtonLabel: 'Registrar Salvación',
+      onConfirm: ({ d20 }) => {
+        if (d20 === undefined) return;
+        return applyRollResult(d20, 'tabletop');
+      }
+    });
   };
 
   const handleToggleSuccess = (index: number) => {
@@ -79,8 +99,7 @@ export function DeathSavesTracker({
 
   const handleReset = () => {
     if (readOnly) return;
-    setLastRollMessage(null);
-    setSelectedPhysicalD20(null);
+    dismissSourceResult(DEATH_SAVES_SOURCE_ID);
     onUpdateDeathSaves?.({
       successes: 0,
       failures: 0
@@ -101,8 +120,9 @@ export function DeathSavesTracker({
         </div>
         {!readOnly && (successes > 0 || failures > 0) && (
           <button
+            type="button"
             onClick={handleReset}
-            className="flex items-center gap-1 text-[11px] font-dnd-title text-dnd-ink-muted hover:text-dnd-crimson transition"
+            className="flex items-center gap-1 text-[11px] font-dnd-title text-dnd-ink-muted hover:text-dnd-crimson transition cursor-pointer"
             title="Reiniciar salvaciones"
           >
             <RotateCcw className="w-3 h-3" /> Reiniciar
@@ -117,19 +137,19 @@ export function DeathSavesTracker({
         </div>
       )}
       {isStabilized && !isDead && (
-        <div className="p-2.5 rounded-sm bg-[#15803d] border border-[#166534] text-white text-xs font-dnd-title font-bold text-center shadow-md">
+        <div className="p-2.5 rounded-sm bg-emerald-700 border border-emerald-600 text-white text-xs font-dnd-title font-bold text-center shadow-md">
           ✨ ¡3 Éxitos! El personaje está estabilizado (0 PG inconsciente).
         </div>
       )}
 
-      {/* Selector de Dados (Digital o Tirado en Mesa Físico) */}
+      {/* Selector de Dados (Digital o Tirado en Mesa Físico vía Pop-up Unificado) */}
       {!readOnly && !isDead && !isStabilized && (
         <div className="space-y-2 pt-1 border-t border-dnd-border-antique/80">
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={handleRollDigital}
-              className="py-1 px-2 rounded-sm bg-dnd-parchment-contrast hover:bg-dnd-parchment border border-dnd-border-antique text-dnd-crimson text-[11px] font-dnd-title font-bold flex items-center justify-center gap-1.5 transition shadow-sm"
+              className="py-1.5 px-2 rounded-sm bg-dnd-parchment-contrast hover:bg-dnd-parchment border border-dnd-border-antique hover:border-dnd-gold text-dnd-crimson text-[11px] font-dnd-title font-bold flex items-center justify-center gap-1.5 transition shadow-sm cursor-pointer"
               title="Tirar 1d20 digital"
             >
               <Dices className="w-3 h-3 text-dnd-gold" />
@@ -138,59 +158,22 @@ export function DeathSavesTracker({
 
             <button
               type="button"
-              onClick={() => setShowPhysicalEntry(!showPhysicalEntry)}
-              className={`py-1 px-2 rounded-sm border text-[11px] font-dnd-title font-bold flex items-center justify-center gap-1.5 transition ${
-                showPhysicalEntry
-                  ? 'bg-dnd-gold/20 border-dnd-gold text-dnd-gold font-bold shadow-sm'
-                  : 'bg-dnd-parchment-contrast hover:bg-dnd-parchment border-dnd-border-antique text-dnd-ink'
-              }`}
+              onClick={handleOpenTabletopDeathSave}
+              className="py-1.5 px-2 rounded-sm bg-dnd-parchment-contrast hover:bg-dnd-parchment border border-dnd-border-antique hover:border-dnd-gold text-dnd-ink text-[11px] font-dnd-title font-bold flex items-center justify-center gap-1.5 transition shadow-sm cursor-pointer"
               title="Registrar tirada física en mesa"
             >
               <span>🎲 Tiré en Mesa</span>
             </button>
           </div>
 
-          {/* Botonera de 1 al 20 para el d20 físico tirado en la mesa */}
-          {showPhysicalEntry && (
-            <div className="p-2.5 rounded-sm bg-dnd-parchment-dark border-2 border-dnd-gold space-y-1.5 shadow-md">
-              <span className="text-[10px] font-dnd-title font-bold text-dnd-crimson uppercase tracking-wide block">
-                Selecciona tu d20 físico de la mesa:
-              </span>
-              <div className="grid grid-cols-5 sm:grid-cols-10 gap-1">
-                {Array.from({ length: 20 }, (_, i) => i + 1).map(num => (
-                  <button
-                    key={num}
-                    type="button"
-                    onClick={() => handleApplyPhysical(num)}
-                    className={`py-1 rounded text-xs font-dnd-title font-bold transition ${
-                      num === 20
-                        ? 'bg-dnd-gold text-dnd-leather-dark hover:bg-dnd-gold-light font-bold'
-                        : num === 1
-                          ? 'bg-dnd-crimson text-white hover:bg-dnd-crimson-hover'
-                          : num >= 10
-                            ? 'bg-[#15803d] text-white hover:bg-[#166534]'
-                            : 'bg-dnd-parchment-contrast border border-dnd-border-antique text-dnd-ink hover:border-dnd-gold'
-                    }`}
-                  >
-                    {num}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {lastRollMessage && (
-            <div className="text-[10px] font-dnd-body italic text-center text-dnd-crimson bg-dnd-parchment-contrast py-1 px-2 rounded border border-dnd-border-antique">
-              {lastRollMessage}
-            </div>
-          )}
+          <InlineRollBadge sourceId={DEATH_SAVES_SOURCE_ID} />
         </div>
       )}
 
       <div className="grid grid-cols-2 gap-4 pt-1">
         {/* Éxitos (3 Orbes Encadenados Canónicos ○─○─○) */}
         <div className="space-y-1.5">
-          <span className="text-[11px] font-dnd-title font-bold text-[#15803d] flex items-center gap-1">
+          <span className="text-[11px] font-dnd-title font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
             <CheckCircle2 className="w-3.5 h-3.5" /> Éxitos
           </span>
           <div className="relative flex items-center justify-between w-28">
@@ -203,8 +186,8 @@ export function DeathSavesTracker({
                 onClick={() => handleToggleSuccess(idx)}
                 className={`relative z-10 w-6 h-6 rounded-full border-2 transition flex items-center justify-center ${
                   idx < successes
-                    ? 'bg-[#15803d] border-[#166534] shadow-sm'
-                    : 'bg-dnd-parchment-dark border-dnd-border-antique hover:border-[#15803d]'
+                    ? 'bg-emerald-700 border-emerald-600 shadow-sm'
+                    : 'bg-dnd-parchment-dark border-dnd-border-antique hover:border-emerald-600'
                 }`}
               >
                 {idx < successes && <span className="w-2 h-2 rounded-full bg-dnd-parchment" />}

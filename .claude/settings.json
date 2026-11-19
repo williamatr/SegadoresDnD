@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(git push:*)",
+      "Bash(git commit --no-verify:*)",
+      "Bash(git commit -n:*)",
+      "Read(./.env)",
+      "Read(./.env.local)",
+      "Edit(./content/wiki/**)",
+      "Write(./content/wiki/**)"
+    ],
+    "ask": [
+      "Bash(git commit:*)",
+      "Bash(git add:*)"
+    ]
+  }
+}

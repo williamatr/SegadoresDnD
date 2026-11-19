@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { resolve, join, basename } from 'node:path';
+import { parseItemNote } from '../packages/obsidian-engine/src/parser/compendium-extractor.ts';
+import { enrichWeaponMetadataWithBase } from '../packages/dnd-core/index.ts';
 
 // Cargar variables de entorno desde .env.local sin dependencias externas
 const envPath = resolve(process.cwd(), '.env.local');
@@ -27,7 +29,11 @@ const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY || en
 
 console.log('⚔️  [SegadoresDnD] Iniciando sincronización de Campaña y Personajes (Obsidian -> Supabase)...\n');
 
-const charactersDir = resolve(process.cwd(), 'content/wiki/Personajes_Jugadores');
+const candidateCharDirs = [
+  resolve(process.cwd(), 'content/wiki/Personajes y Compañía/Personajes_Jugadores'),
+  resolve(process.cwd(), 'content/wiki/Personajes_Jugadores')
+];
+const charactersDir = candidateCharDirs.find(d => existsSync(d)) || candidateCharDirs[0];
 
 if (!existsSync(charactersDir)) {
   console.error(`❌ No se encontró el directorio de personajes en: ${charactersDir}`);
@@ -35,7 +41,62 @@ if (!existsSync(charactersDir)) {
 }
 
 const files = readdirSync(charactersDir).filter(f => f.endsWith('.md')).sort();
-console.log(`📁 Encontrados ${files.length} archivos de personaje en content/wiki/Personajes_Jugadores:\n`);
+console.log(`📁 Encontrados ${files.length} archivos de personaje en ${charactersDir}:\n`);
+
+/**
+ * Consulta los tags, metadatos y ficha técnica ([!gear]-) del archivo de una nota en Obsidian (si existe)
+ * para garantizar la clasificación determinista y automática de armas, armaduras y objetos mágicos.
+ */
+export function lookupWikiItemTags(itemName) {
+  const possiblePaths = [
+    resolve(process.cwd(), 'content/wiki/DnD wiki/Objetos Mágicos', `${itemName}.md`),
+    resolve(process.cwd(), 'content/wiki/DnD wiki/Objetos Normales', `${itemName}.md`),
+    resolve(process.cwd(), 'content/wiki/DnD wiki/Pociones', `${itemName}.md`),
+    resolve(process.cwd(), 'content/wiki/Personajes y Compañía/Pertenencias de la Compañía', `${itemName}.md`),
+    resolve(process.cwd(), 'content/wiki/Pertenencias de la Compañía', `${itemName}.md`)
+  ];
+
+  for (const p of possiblePaths) {
+    if (existsSync(p)) {
+      try {
+        const fileContent = readFileSync(p, 'utf8');
+        const itemEntry = parseItemNote(fileContent, p);
+        const fmMatch = fileContent.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+        const tags = [...(itemEntry?.tags || [])];
+        let subtipo = '';
+        if (fmMatch) {
+          const lines = fmMatch[1].split('\n');
+          let inTags = false;
+          for (const l of lines) {
+            const trimmed = l.trim();
+            if (trimmed.startsWith('tags:')) {
+              inTags = true;
+              continue;
+            }
+            if (inTags) {
+              if (trimmed.startsWith('-')) {
+                tags.push(trimmed.replace(/^-\s*/, '').toLowerCase());
+              } else if (trimmed.includes(':')) {
+                inTags = false;
+              }
+            }
+            if (trimmed.startsWith('subtipo:')) {
+              subtipo = trimmed.replace('subtipo:', '').trim().toLowerCase();
+            }
+          }
+        }
+        return {
+          tags: Array.from(new Set(tags)),
+          subtipo,
+          itemEntry
+        };
+      } catch {
+        // Ignorar errores de lectura puntual
+      }
+    }
+  }
+  return null;
+}
 
 export function parseCharacterMarkdown(rawContent, file) {
   // Normalizar contenido eliminando prefijos de callouts de Obsidian ("> ")
@@ -308,13 +369,14 @@ export function parseCharacterMarkdown(rawContent, file) {
 
     for (const line of eqLines) {
       const trimmed = line.trim();
+      if (/^###\s+Armas\s+y\s+Armaduras/i.test(trimmed)) { currentCategory = 'weapons_and_armor'; inAttunedBlock = false; inUnattunedReserve = false; continue; }
       if (/^###\s+Armas/i.test(trimmed)) { currentCategory = 'weapon'; inAttunedBlock = false; inUnattunedReserve = false; continue; }
-      if (/^###\s+Armaduras/i.test(trimmed)) { currentCategory = 'armor'; inAttunedBlock = false; inUnattunedReserve = false; continue; }
+      if (/^###\s+(?:Armaduras\s+y\s+Escudos|Armaduras|Escudos)/i.test(trimmed)) { currentCategory = 'armor'; inAttunedBlock = false; inUnattunedReserve = false; continue; }
       if (/^###\s+Objetos Mágicos/i.test(trimmed)) { currentCategory = 'magic_item'; inAttunedBlock = false; inUnattunedReserve = false; continue; }
       if (/^####\s+Objetos Mágicos Sintonizados Activamente/i.test(trimmed)) { currentCategory = 'magic_item'; inAttunedBlock = true; inUnattunedReserve = false; continue; }
       if (/^####\s+Objetos Mágicos de Reserva/i.test(trimmed)) { currentCategory = 'magic_item'; inAttunedBlock = false; inUnattunedReserve = true; continue; }
       if (/^####\s+Objetos Mágicos Sin Sintonización/i.test(trimmed)) { currentCategory = 'magic_item'; inAttunedBlock = false; inUnattunedReserve = false; continue; }
-      if (/^###\s+(?:Equipo Común|Objetos y Curiosidades|Inventario)/i.test(trimmed)) { currentCategory = 'gear'; inAttunedBlock = false; inUnattunedReserve = false; continue; }
+      if (/^###\s+(?:Equipo Común|Objetos y Curiosidades|Inventario|Herramientas)/i.test(trimmed)) { currentCategory = 'gear'; inAttunedBlock = false; inUnattunedReserve = false; continue; }
       if (/^###\s+Monedero/i.test(trimmed)) { currentCategory = 'currency'; continue; }
       if (!trimmed.startsWith('- ')) continue;
       if (/Sin objetos mágicos registrados/i.test(trimmed)) continue;
@@ -322,45 +384,116 @@ export function parseCharacterMarkdown(rawContent, file) {
       const wikiItem = trimmed.match(/^-\s*(?:\*\*(\d+)\s+)?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]\*?\*?(.*)$/);
       const boldItem = !wikiItem ? trimmed.match(/^-\s*\*\*([^*:]+?):?\*\*:?\s*(.*)$/) : null;
 
-      if (wikiItem) {
-        const qtyPrefix = wikiItem[1] ? parseInt(wikiItem[1], 10) : 1;
-        const itemName = (wikiItem[3] || wikiItem[2]).trim();
-        const desc = (wikiItem[4] || '').replace(/^[:\s]+/, '').trim();
-        const qtyParen = desc.match(/\(x(\d+)\)/i);
+      if (wikiItem || (boldItem && currentCategory !== 'currency')) {
+        const isWikiLink = Boolean(wikiItem);
+        const qtyPrefix = isWikiLink && wikiItem[1] ? parseInt(wikiItem[1], 10) : 1;
+        const itemName = (isWikiLink ? (wikiItem[3] || wikiItem[2]) : boldItem[1]).trim();
+        const rawDesc = isWikiLink ? (wikiItem[4] || '').replace(/^[:\s]+/, '').trim() : boldItem[2].trim();
+        const qtyParen = rawDesc.match(/\(x(\d+)\)/i);
         const qty = qtyParen ? parseInt(qtyParen[1], 10) : qtyPrefix;
-        const requiresAttunement = (inAttunedBlock || inUnattunedReserve || /Requiere sintonizaci[oó]n|Sintonizado activamente/i.test(desc)) && !/No requiere sintonizaci[oó]n/i.test(desc);
-        const isAttuned = inAttunedBlock || (/Sintonizado activamente/i.test(desc) && !inUnattunedReserve);
 
-        // Evitar duplicar armas que también se listan en Objetos Mágicos
+        // 1. Extraer tags explícitos en la línea (ej. #armadura, #escudo, #objeto-magico, #accesorio)
+        const inlineTags = (trimmed.match(/#[\w-]+/g) || []).map(t => t.replace(/^#/, '').toLowerCase());
+
+        // 2. Consultar ficha técnica [!gear]-, tags y metadatos en la nota del objeto en Obsidian
+        const wikiMeta = lookupWikiItemTags(itemName);
+        const itemEntry = wikiMeta?.itemEntry || null;
+        const itemTags = new Set([...inlineTags, ...(wikiMeta?.tags || [])]);
+        const subtipo = wikiMeta?.subtipo || '';
+
+        const requiresAttunementFromNote = Boolean(itemEntry?.requiresAttunement || itemEntry?.gearData?.requiresAttunement);
+        const requiresAttunement = isWikiLink
+          ? ((inAttunedBlock || inUnattunedReserve || requiresAttunementFromNote || /Requiere sintonizaci[oó]n|Sintonizado activamente/i.test(rawDesc)) && !/No requiere sintonizaci[oó]n/i.test(rawDesc))
+          : requiresAttunementFromNote;
+        const isAttuned = isWikiLink
+          ? (inAttunedBlock || (/Sintonizado activamente/i.test(rawDesc) && !inUnattunedReserve))
+          : false;
+
+        // 3. Deducción semántica precisa orientada por [!gear]-, tags y subtipo
+        let itemCategory = currentCategory;
+        const lowerName = itemName.toLowerCase();
+
+        if (itemEntry?.weapon || itemEntry?.gearData?.kind === 'weapon') {
+          itemCategory = 'weapon';
+        } else if (itemEntry?.armor?.armorType === 'shield' || itemEntry?.gearData?.armor?.armorType === 'shield') {
+          itemCategory = 'shield';
+        } else if (itemEntry?.armor || itemEntry?.gearData?.kind === 'armor') {
+          itemCategory = 'armor';
+        } else if (itemEntry?.gearData?.kind === 'consumable' || itemEntry?.category === 'consumable') {
+          itemCategory = 'consumable';
+        } else if (itemEntry?.gearData?.kind === 'magic_item') {
+          itemCategory = 'magic_item';
+        } else if (
+          itemTags.has('accesorio') ||
+          itemTags.has('objeto-maravilloso') ||
+          itemTags.has('yelmo') ||
+          itemTags.has('guantes') ||
+          itemTags.has('anillo') ||
+          lowerName.includes('broche') ||
+          lowerName.includes('yelmo') ||
+          lowerName.includes('guantelete')
+        ) {
+          itemCategory = 'magic_item';
+        } else if (itemTags.has('escudo') || subtipo.includes('escudo') || (lowerName.includes('escudo') && !lowerName.includes('hechizo'))) {
+          itemCategory = 'shield';
+        } else if (
+          itemTags.has('armadura') ||
+          subtipo.includes('armadura ligera') ||
+          subtipo.includes('armadura media') ||
+          subtipo.includes('armadura pesada') ||
+          lowerName.startsWith('armadura de ') ||
+          lowerName.includes('cota de ') ||
+          lowerName.includes('coraza') ||
+          lowerName.includes('placas negra') ||
+          lowerName.includes('cuero reforzado')
+        ) {
+          itemCategory = 'armor';
+        } else if (itemTags.has('arma') || subtipo.includes('arma') || currentCategory === 'weapons_and_armor') {
+          itemCategory = 'weapon';
+        }
+
+        // Limpiar tags de la descripción para visualización
+        const cleanDesc = rawDesc.replace(/#[\w-]+/g, '').replace(/^[:\s]+/, '').trim();
+
+        const isArmorOrShield = itemCategory === 'armor' || itemCategory === 'shield';
+        const isNotStored = !cleanDesc.toLowerCase().includes('guardad')
+          && !cleanDesc.toLowerCase().includes('en fardo')
+          && !cleanDesc.toLowerCase().includes('en la mochila')
+          && !cleanDesc.toLowerCase().includes('no sintonizado actualmente');
+        const isEquipped = isWikiLink
+          ? (isAttuned || (isArmorOrShield && !inUnattunedReserve && isNotStored) || currentCategory === 'weapon' || itemCategory === 'weapon')
+          : ((isArmorOrShield && isNotStored) || itemCategory === 'weapon');
+
+        const structuredFields = {};
+        if (itemEntry?.weapon) structuredFields.weapon = itemEntry.weapon;
+        if (itemEntry?.armor) structuredFields.armor = itemEntry.armor;
+        if (itemEntry?.charges !== undefined) structuredFields.charges = itemEntry.charges;
+        if (itemEntry?.maxCharges !== undefined) structuredFields.maxCharges = itemEntry.maxCharges;
+        if (itemEntry?.rechargeRule) structuredFields.rechargeRule = itemEntry.rechargeRule;
+        if (itemEntry?.riskOnEmpty) structuredFields.riskOnEmpty = itemEntry.riskOnEmpty;
+
+        // Evitar duplicar armas/armaduras que también se listan en Objetos Mágicos
         const existingIdx = inventory.findIndex(it => it.name.toLowerCase() === itemName.toLowerCase());
-        if (existingIdx !== -1) {
+        if (existingIdx !== -1 && isWikiLink) {
           if (requiresAttunement) inventory[existingIdx].requires_attunement = true;
           if (isAttuned) inventory[existingIdx].attuned = true;
+          if (itemCategory === 'shield' || itemCategory === 'armor' || itemCategory === 'weapon') {
+            inventory[existingIdx].category = itemCategory;
+          }
+          Object.assign(inventory[existingIdx], structuredFields);
         } else {
           inventory.push({
             slug: itemName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
             name: itemName,
-            category: currentCategory,
+            category: itemCategory,
             qty,
-            equipped: currentCategory === 'weapon' || currentCategory === 'armor' || isAttuned,
+            equipped: isEquipped,
             requires_attunement: requiresAttunement,
             attuned: isAttuned,
-            notes: desc.replace(/^\*\([^)]+\)\*:?\s*/, '')
+            notes: isWikiLink ? cleanDesc.replace(/^\*\([^)]+\)\*:?\s*/, '') : cleanDesc,
+            ...structuredFields
           });
         }
-      } else if (boldItem && currentCategory !== 'currency') {
-        const itemName = boldItem[1].trim();
-        const desc = boldItem[2].trim();
-        inventory.push({
-          slug: itemName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
-          name: itemName,
-          category: currentCategory,
-          qty: 1,
-          equipped: currentCategory === 'weapon' || currentCategory === 'armor',
-          requires_attunement: false,
-          attuned: false,
-          notes: desc
-        });
       }
     }
   }
@@ -444,55 +577,228 @@ export function parseCharacterMarkdown(rawContent, file) {
     backstoryText = appearanceText;
   }
 
-  // Enriquecer objetos de inventario con metadatos de combate estructurados
+  // Enriquecer objetos de inventario con metadatos de combate estructurados (Armaduras, Escudos y Armas)
+  // Respeta siempre metadatos ya extraídos desde el bloque > [!gear]- de Obsidian.
   for (const item of inventory) {
     if (item.slug === 'cota-de-malla-de-mithral') {
-      item.armor = { baseAc: 16, armorType: 'heavy', stealthDisadvantage: false };
+      item.category = 'armor';
+      if (!item.armor) item.armor = { baseAc: 16, armorType: 'heavy', stealthDisadvantage: false, isMithral: true };
       item.equipped = true;
     } else if (item.slug === 'armadura-de-placas-enana') {
-      item.armor = { baseAc: 20, armorType: 'heavy', stealthDisadvantage: true };
+      item.category = 'armor';
+      if (!item.armor) item.armor = { baseAc: 18, magicalBonus: 2, armorType: 'heavy', maxDexBonus: 0, stealthDisadvantage: true };
+      item.equipped = true;
+    } else if (item.slug === 'armadura-de-placas-negra') {
+      item.category = 'armor';
+      if (!item.armor) item.armor = { baseAc: 18, magicalBonus: 0, armorType: 'heavy', maxDexBonus: 0, stealthDisadvantage: true };
+      item.equipped = true;
     } else if (item.slug === 'armadura-de-pieles') {
-      item.armor = { baseAc: 12, armorType: 'medium', maxDexBonus: 2 };
-    } else if (item.slug === 'escudo-de-madera' || item.slug === 'escudo-atrapaflechas') {
-      item.shield = { acBonus: 2 };
+      item.category = 'armor';
+      if (!item.armor) item.armor = { baseAc: 12, armorType: 'medium', maxDexBonus: 2 };
+      if (slug === 'solaria') item.equipped = true;
+    } else if (item.slug === 'armadura-de-cuero-reforzada-con-piel-de-manticora') {
+      item.category = 'armor';
+      if (!item.armor) item.armor = { baseAc: 12, armorType: 'light' };
+      item.equipped = true;
+    } else if (item.slug === 'escudo-de-madera') {
+      item.category = 'shield';
+      if (!item.armor) item.armor = { baseAc: 2, armorType: 'shield' };
+      if (slug === 'solaria') item.equipped = true;
+    } else if (item.slug === 'escudo-atrapaflechas') {
+      item.category = 'shield';
+      if (!item.armor) item.armor = { baseAc: 2, armorType: 'shield', magicalBonus: 0 };
+    } else if (item.slug === 'escudo-1') {
+      item.category = 'shield';
+      if (!item.armor) item.armor = { baseAc: 2, magicalBonus: 1, armorType: 'shield' };
+    } else if (item.slug === 'escudo-magico-baluarte-5-ca' || item.slug === 'escudo-magico-baluarte') {
+      item.category = 'shield';
+      if (!item.armor) item.armor = { baseAc: 2, magicalBonus: 3, armorType: 'shield' };
+      item.equipped = true;
     } else if (item.slug === 'marginem-noctis-rayo-de-gorthok') {
-      item.weapon = {
-        damageDice: '1d6',
-        damageType: 'cortante',
-        finesse: true,
-        light: true,
-        extraDamage: [{ dice: '2d6', type: 'eléctrico' }],
-        onHitEffect: 'TS CON CD 15 o Paralizado 1d4 turnos.'
-      };
+      item.category = 'weapon';
+      if (!item.weapon) {
+        item.weapon = {
+          weaponCategory: 'martial',
+          weaponType: 'cimitarra',
+          damageDice: '1d6',
+          damageType: 'cortante',
+          finesse: true,
+          light: true,
+          masteryProperty: 'nick',
+          activation: {
+            actionType: 'bonus_action',
+            label: 'Palabra de mando (Rayo)',
+            extraDamage: [{ dice: '2d6', type: 'eléctrico' }]
+          },
+          onHitEffects: [
+            {
+              id: 'corte-paralizante',
+              name: 'Corte Paralizante',
+              saveAbility: 'CON',
+              saveDc: 15,
+              conditionApplied: 'Paralizado',
+              durationDice: '1d4',
+              durationText: '1d4 turnos',
+              description: 'TS CON CD 15 o Paralizado 1d4 turnos.'
+            }
+          ],
+          onHitEffect: 'TS CON CD 15 o Paralizado 1d4 turnos.',
+          setBonus: {
+            setId: 'tempestad-de-gorthok',
+            name: 'Tempestad de Gorthok',
+            rangeFeet: 60,
+            grantsImmunities: ['relámpago'],
+            description: 'Inmunidad al daño por relámpago'
+          }
+        };
+      }
     } else if (item.slug === 'baston-de-robo-de-vida') {
-      item.weapon = {
-        damageDice: '1d6',
-        versatileDice: '1d8',
-        damageType: 'contundente'
-      };
+      item.category = 'weapon';
+      if (!item.weapon) {
+        item.weapon = {
+          weaponCategory: 'simple',
+          weaponType: 'baston',
+          damageDice: '1d6',
+          versatileDice: '1d8',
+          damageType: 'contundente',
+          masteryProperty: 'topple'
+        };
+      }
     } else if (item.slug === 'sa-yue-relampago-de-gorthok') {
-      item.weapon = {
-        damageDice: '1d8',
-        damageType: 'perforante',
-        finesse: true,
-        extraDamage: [{ dice: '2d6', type: 'eléctrico' }],
-        onHitEffect: 'TS CON CD 15 o Paralizado 1d4 turnos.'
-      };
-    } else if (item.slug === 'ruthaglar-colmillo-de-la-perdicion') {
-      item.weapon = {
-        damageDice: '2d6',
-        damageType: 'cortante',
-        heavy: true,
-        twoHanded: true,
-        extraDamage: [{ dice: '1d6', type: 'necrótico' }]
-      };
-    } else if (item.slug === 'aerasul-filo-del-viento-aullante') {
-      item.weapon = {
-        damageDice: '1d8',
-        versatileDice: '1d10',
-        damageType: 'cortante',
-        extraDamage: [{ dice: '1d6', type: 'fuerza' }]
-      };
+      item.category = 'weapon';
+      if (!item.weapon) {
+        item.weapon = {
+          weaponCategory: 'martial',
+          weaponType: 'estoque',
+          damageDice: '1d8',
+          damageType: 'perforante',
+          finesse: true,
+          masteryProperty: 'vex',
+          activation: {
+            actionType: 'bonus_action',
+            label: 'Palabra de mando (Rayo)',
+            extraDamage: [{ dice: '2d6', type: 'eléctrico' }]
+          },
+          onHitEffects: [
+            {
+              id: 'estocada-paralizante',
+              name: 'Estocada Paralizante',
+              saveAbility: 'CON',
+              saveDc: 15,
+              conditionApplied: 'Paralizado',
+              durationDice: '1d4',
+              durationText: '1d4 turnos',
+              description: 'TS CON CD 15 o Paralizado 1d4 turnos.'
+            }
+          ],
+          onHitEffect: 'TS CON CD 15 o Paralizado 1d4 turnos.',
+          setBonus: {
+            setId: 'tempestad-de-gorthok',
+            name: 'Tempestad de Gorthok',
+            rangeFeet: 60,
+            grantsImmunities: ['relámpago'],
+            description: 'Inmunidad al daño por relámpago'
+          }
+        };
+      }
+    } else if (item.slug === 'ruthaglar-estruendo-de-gorthok' || item.slug === 'ruthaglar-colmillo-de-la-perdicion') {
+      item.category = 'weapon';
+      if (!item.weapon) {
+        item.weapon = {
+          weaponCategory: 'martial',
+          weaponType: 'espada-larga',
+          damageDice: '1d8',
+          versatileDice: '1d10',
+          damageType: 'cortante',
+          masteryProperty: 'topple',
+          activation: {
+            actionType: 'bonus_action',
+            label: 'Palabra de mando (Rayo y Fuego)',
+            extraDamage: [
+              { dice: '1d6', type: 'eléctrico' },
+              { dice: '1d6', type: 'fuego' }
+            ]
+          },
+          onHitEffects: [
+            {
+              id: 'corte-abrasador',
+              name: 'Corte Abrasador',
+              saveAbility: 'CON',
+              saveDc: 15,
+              recurringDamage: { dice: '1d4', type: 'fuego', timing: 'start_of_turn' },
+              description: 'TS CON CD 15 o arde 1d4 fuego por turno.'
+            },
+            {
+              id: 'resonancia-sonica',
+              name: 'Resonancia Sónica',
+              requiresComboPartnerSlug: 'aerasul-trueno-de-gorthok',
+              saveAbility: 'CON',
+              saveDc: 15,
+              conditionApplied: 'Paralizado',
+              durationText: '1 ronda',
+              description: 'Combo con Aerasúl: TS CON CD 15 o Paralizado 1 ronda.'
+            }
+          ],
+          onHitEffect: 'TS CON CD 15 o arde (1d4 fuego por turno). Combo sónico con Aerasúl.',
+          setBonus: {
+            setId: 'tempestad-de-gorthok',
+            name: 'Tempestad de Gorthok',
+            rangeFeet: 60,
+            grantsImmunities: ['relámpago'],
+            description: 'Inmunidad al daño por relámpago'
+          }
+        };
+      }
+    } else if (item.slug === 'aerasul-trueno-de-gorthok' || item.slug === 'aerasul-filo-del-viento-aullante') {
+      item.category = 'weapon';
+      if (!item.weapon) {
+        item.weapon = {
+          weaponCategory: 'martial',
+          weaponType: 'espada-larga',
+          damageDice: '1d8',
+          versatileDice: '1d10',
+          damageType: 'cortante',
+          masteryProperty: 'topple',
+          activation: {
+            actionType: 'bonus_action',
+            label: 'Palabra de mando (Rayo)',
+            extraDamage: [{ dice: '2d6', type: 'eléctrico' }]
+          },
+          onHitEffects: [
+            {
+              id: 'corte-sangrante',
+              name: 'Corte Sangrante',
+              saveAbility: 'CON',
+              saveDc: 15,
+              recurringDamage: { dice: '1d4', type: 'necrótico', timing: 'start_of_turn' },
+              description: 'TS CON CD 15 o herida sangrante 1d4 necrótico por turno.'
+            },
+            {
+              id: 'resonancia-sonica',
+              name: 'Resonancia Sónica',
+              requiresComboPartnerSlug: 'ruthaglar-estruendo-de-gorthok',
+              saveAbility: 'CON',
+              saveDc: 15,
+              conditionApplied: 'Paralizado',
+              durationText: '1 ronda',
+              description: 'Combo con Rúthaglar: TS CON CD 15 o Paralizado 1 ronda.'
+            }
+          ],
+          onHitEffect: 'TS CON CD 15 o herida sangrante (1d4 necrótico por turno). Combo sónico con Rúthaglar.',
+          setBonus: {
+            setId: 'tempestad-de-gorthok',
+            name: 'Tempestad de Gorthok',
+            rangeFeet: 60,
+            grantsImmunities: ['relámpago'],
+            description: 'Inmunidad al daño por relámpago'
+          }
+        };
+      }
+    }
+
+    if (item.category === 'weapon') {
+      const enriched = enrichWeaponMetadataWithBase(item.weapon, item.name);
+      if (enriched) item.weapon = enriched;
     }
   }
 

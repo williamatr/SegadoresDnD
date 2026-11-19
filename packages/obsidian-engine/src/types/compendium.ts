@@ -1,4 +1,6 @@
+import type { ArmorMetadata, WeaponMetadata } from '@segadores/dnd-core';
 import type { NoteVisibility } from './frontmatter.ts';
+import type { ParsedGearData, ParsedGearSpellData } from '../parser/gear-parser.ts';
 
 export interface SpellComponentsInfo {
   verbal: boolean;
@@ -25,6 +27,7 @@ export interface SpellEntry {
   sourcePath?: string;
   visibility: NoteVisibility;
   tags: string[];
+  gearSpell?: ParsedGearSpellData;
 }
 
 export type ItemCategory =
@@ -48,4 +51,11 @@ export interface ItemEntry {
   sourcePath?: string;
   visibility: NoteVisibility;
   tags: string[];
+  charges?: number;
+  maxCharges?: number;
+  rechargeRule?: string;
+  riskOnEmpty?: string;
+  weapon?: WeaponMetadata;
+  armor?: ArmorMetadata;
+  gearData?: ParsedGearData;
 }

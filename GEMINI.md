@@ -35,14 +35,27 @@ Este documento define las reglas de desarrollo, arquitectura, licencias y compat
    * **REGLA:** Estos paquetes **NUNCA** deben importar Supabase, cookies, ni variables de entorno. Reciben datos por `props` y notifican eventos vía callbacks.
 2. **Aplicación Orquestadora (`apps/segadores-web`):**
    * Es la única autorizada para manejar Next.js App Router, llamadas a base de datos (Supabase), autenticación de Google y control de acceso.
+3. **Registro Central de Reglas Canónicas (`docs/rules/RULES_REGISTRY.md`):**
+   * Mapeo exhaustivo de reglas canónicas (D&D 5.5e / SRD 5.2.1 + mesa) hacia módulos de `@segadores/dnd-core`, tests y componentes UI. Los agentes deben consultar `docs/rules/RULES_REGISTRY.md` e índice máquina en `docs/rules/rules-registry.json` antes de modelar o modificar reglas.
 
 ---
 
 ## 4. Sincronización del Lore y Flujo Canónico de Datos hacia Producción
 
-### Regla Estricta de Aislamiento de Rutas (Prohibición de Rutas Locales Externas)
-* **PROHIBICIÓN OBLIGATORIA:** **Ningún agente, script del repositorio ni componente de la aplicación web debe leer o hacer referencia a rutas locales fuera del repositorio** (tales como `/home/william/Proyectos/Obsidian/...`).
-* En entornos de integración continua (CI/CD), contenedores Docker, GitHub Actions y despliegues en la nube (Vercel), esas rutas locales del host **no existen** y provocarán roturas fatales en tiempo de ejecución o compilación.
+### Regla Estricta de Aislamiento de Rutas y Edición de Lore
+
+1. **Aislamiento en Código y CI/CD (Prohibición de Rutas Locales en la Web):**
+   * **PROHIBICIÓN OBLIGATORIA:** Ningún script del repositorio, paquete (`packages/*`) ni componente de la aplicación web (`apps/*`) debe importar o hacer referencia a rutas locales absolutas del host fuera del monorepo.
+   * En entornos de integración continua (CI/CD), contenedores Docker, GitHub Actions y producción (Vercel), esas rutas no existen y provocarán fallos fatales de build.
+2. **Edición Canónica de Lore y Notas (Bóveda de Obsidian vs. Submódulo):**
+   * **UBICACIÓN OBLIGATORIA:** Toda creación o modificación de fichas de personajes, notas de sesión, objetos, reglas de mesa o lore de la campaña se realiza **exclusivamente en la Bóveda de Obsidian local**.
+   * **PROHIBICIÓN DE EDICIÓN EN `content/wiki/`:** Los agentes **NUNCA** deben editar archivos directamente dentro de `content/wiki/`. Dicha carpeta es un submódulo Git conectado al repositorio privado `SegadoresDnD-Private` y se sincroniza únicamente mediante `git submodule update` / `pnpm submodule:sync`.
+   * **Mocks Públicos (`content/mocks/`):** En este repositorio web, la **única** fuente de datos de contenido que reside y se edita directamente en el monorepo son los mocks públicos en `content/mocks/` (amparados bajo CC-BY-4.0 SRD 5.1/5.2.1 para la demo pública).
+3. **Lectura Previa Obligatoria de `SYSTEM_SPECS.md` para Rutas y Lore (GATE OBLIGATORIO):**
+   * **REGLA DE ORO (GATE DE ENTRADA):** Siempre que el usuario proporcione una ruta del sistema (iniciada por `/home/...`, `/` o relativa al host), o solicite consultar, crear o modificar notas de campaña, reglas de mesa o fichas en Obsidian, el agente **DEBE ejecutar como primera acción la lectura de `SYSTEM_SPECS.md` en la raíz de este repositorio (`read_file` sobre `./SYSTEM_SPECS.md`)**.
+   * **PROHIBICIÓN TERMINANTE DE BÚSQUEDAS CIEGAS EN EL REPOSITORIO:**
+     Los agentes **TIENEN TERMINANTEMENTE PROHIBIDO** ejecutar `ls`, `find`, `grep` o herramientas de lectura buscando carpetas del host (como `DnD wiki`, `Reglas`, `Subclases`, `Clases` u `Obsidian`) dentro del árbol interno del repositorio web (`apps/`, `packages/`, `content/wiki/`).
+   * **Protocolo de Ejecución:** `SYSTEM_SPECS.md` (ignorado en git) define la ubicación exacta de la bóveda de Obsidian y el protocolo de invocación de rutas absolutas directas entre comillas. Si el agente no ha consultado `SYSTEM_SPECS.md`, no tiene autorización para asumir rutas ni buscar notas.
 
 ### Pipeline Canónico de 3 Eslabones
 

@@ -25,3 +25,13 @@ export * from './src/components/ExhaustionSelector.tsx';
 export * from './src/components/ClassResourcesTracker.tsx';
 export * from './src/components/AttunementTracker.tsx';
 export * from './src/components/LevelUpModal.tsx';
+export * from './src/components/InfoPopover.ts';
+
+// Sistema unificado de tiradas digitales y en mesa
+export * from './src/utils/rollUtils.ts';
+export * from './src/context/RollContext.ts';
+export * from './src/context/RollProvider.ts';
+export * from './src/components/TabletopRollModal.ts';
+export * from './src/components/FloatingRollToast.ts';
+export * from './src/components/InlineRollBadge.ts';
+export * from './src/components/WeaponAttackCard.ts';

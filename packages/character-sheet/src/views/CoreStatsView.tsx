@@ -5,13 +5,10 @@ import {
   Footprints,
   Eye,
   Star,
-  Check,
   Sparkles,
   Award,
-  Flame,
-  Swords
+  Dices
 } from 'lucide-react';
-import { HeraldicShield, TaperedRule, DndBadge } from '@segadores/ui';
 import type { BaseViewProps } from '../types.ts';
 import {
   calculateAbilityModifier,
@@ -27,6 +24,10 @@ import { DeathSavesTracker } from '../components/DeathSavesTracker.tsx';
 import { HitDiceTracker } from '../components/HitDiceTracker.tsx';
 import { ExhaustionSelector } from '../components/ExhaustionSelector.tsx';
 import { ClassResourcesTracker } from '../components/ClassResourcesTracker.tsx';
+import { useRollManager } from '../context/RollContext.ts';
+import { RollBoundary } from '../context/RollProvider.ts';
+import { InlineRollBadge } from '../components/InlineRollBadge.ts';
+import { buildTabletopD20Result, executeDigitalD20Roll } from '../utils/rollUtils.ts';
 
 const ABILITIES_CONFIG: Array<{ key: AbilityKey; code: AbilityCodeEs; name: string }> = [
   { key: 'str', code: 'FUE', name: 'Fuerza' },
@@ -58,7 +59,19 @@ const STANDARD_SKILLS: Array<{ name: string; ability: AbilityCodeEs; abilityKey:
   { name: 'Trato con Animales', ability: 'SAB', abilityKey: 'wis' }
 ];
 
-export function CoreStatsView({
+const INITIATIVE_SOURCE_ID = 'core:initiative';
+const ABILITY_SAVE_SOURCE_ID = 'core:ability-save';
+const SKILLS_SOURCE_ID = 'core:skills';
+
+export function CoreStatsView(props: BaseViewProps) {
+  return (
+    <RollBoundary scopeKey={props.character.slug}>
+      <CoreStatsContent {...props} />
+    </RollBoundary>
+  );
+}
+
+function CoreStatsContent({
   character,
   readOnly = false,
   evaluatedState,
@@ -70,16 +83,75 @@ export function CoreStatsView({
   onShortRest,
   onLongRest,
   onTriggerInjuryTable,
-  onOpenLevelUp,
-  onLevelUp
+  onOpenLevelUp
 }: BaseViewProps) {
+  const { openTabletopRoll, publishRollResult } = useRollManager();
   const exhaustion = character.exhaustion || 0;
   const pb = character.proficiency_bonus || 3;
 
   // Modificadores efectivos considerando el estado evaluado
   const effectiveAc = evaluatedState?.effectiveAc ?? character.armor_class;
   const effectiveSpeed = evaluatedState?.effectiveSpeed ?? Math.max(0, character.speed - exhaustion * 5);
+  const effectiveInitiative = (character.initiative_modifier ?? 0) - exhaustion * 2;
   const xpProgress = getCharacterXpProgress(character.level, character.experience_points || 0);
+
+  const hasDisadvantage = Boolean(evaluatedState?.disadvantages && evaluatedState.disadvantages.length > 0);
+  const hasInspiration = Boolean(character.inspiration);
+
+  const handleDigitalD20 = (
+    sourceId: string,
+    title: string,
+    subtitle: string,
+    category: 'check' | 'save',
+    modifier: number
+  ) => {
+    publishRollResult(
+      executeDigitalD20Roll({
+        sourceId,
+        title,
+        subtitle,
+        category,
+        modifier,
+        showCritBadges: true
+      })
+    );
+  };
+
+  const handleTabletopD20 = (
+    sourceId: string,
+    title: string,
+    subtitle: string,
+    badge: string,
+    category: 'check' | 'save',
+    modifier: number
+  ) => {
+    openTabletopRoll({
+      sourceId,
+      title,
+      subtitle,
+      badge,
+      kind: 'd20_check',
+      category,
+      d20Modifier: modifier,
+      d20Label: `${title} (1d20)`,
+      showCritBadges: true,
+      hasAdvantageReminder: hasInspiration,
+      hasDisadvantageReminder: hasDisadvantage,
+      confirmButtonLabel: 'Registrar Tirada',
+      onConfirm: ({ d20 }) => {
+        if (d20 === undefined) return;
+        return buildTabletopD20Result({
+          sourceId,
+          title,
+          subtitle,
+          category,
+          d20,
+          modifier,
+          showCritBadges: true
+        });
+      }
+    });
+  };
 
   return (
     <div className="space-y-6">
@@ -221,21 +293,64 @@ export function CoreStatsView({
         </div>
 
         {/* Iniciativa */}
-        <div className="p-3.5 sm:p-4 rounded-lg bg-dnd-parchment border border-dnd-border-antique text-dnd-ink dnd-notched flex items-center justify-between shadow-sm">
-          <div className="space-y-0.5">
-            <span className="text-xs font-dnd-title font-bold text-dnd-crimson uppercase tracking-wider block">
-              Iniciativa
-            </span>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl sm:text-3xl font-dnd-title font-black text-dnd-ink">
-                {formatModifier(character.initiative_modifier)}
+        <div className="p-3.5 sm:p-4 rounded-lg bg-dnd-parchment border border-dnd-border-antique text-dnd-ink dnd-notched flex flex-col justify-between gap-2 shadow-sm">
+          <div className="flex items-center justify-between">
+            <div className="space-y-0.5">
+              <span className="text-xs font-dnd-title font-bold text-dnd-crimson uppercase tracking-wider block">
+                Iniciativa
+              </span>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-2xl sm:text-3xl font-dnd-title font-black text-dnd-ink">
+                  {formatModifier(effectiveInitiative)}
+                </span>
+              </div>
+              <span className="text-xs text-dnd-ink-muted block font-dnd-body">
+                {exhaustion > 0 ? `DES (-${exhaustion * 2} fatiga)` : 'DES base'}
               </span>
             </div>
-            <span className="text-xs text-dnd-ink-muted block font-dnd-body">DES base</span>
+            <div className="w-10 h-10 rounded-md bg-dnd-parchment-contrast border border-dnd-border-antique flex items-center justify-center text-dnd-terracotta shrink-0">
+              <Zap className="w-5 h-5" />
+            </div>
           </div>
-          <div className="w-10 h-10 rounded-md bg-dnd-parchment-contrast border border-dnd-border-antique flex items-center justify-center text-dnd-terracotta shrink-0">
-            <Zap className="w-5 h-5" />
-          </div>
+
+          {!readOnly && (
+            <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-dnd-border-antique/60">
+              <button
+                type="button"
+                onClick={() =>
+                  handleDigitalD20(
+                    INITIATIVE_SOURCE_ID,
+                    'Iniciativa',
+                    'Orden de turno en combate',
+                    'check',
+                    effectiveInitiative
+                  )
+                }
+                className="py-1 px-1.5 rounded bg-dnd-parchment-contrast hover:bg-dnd-parchment-dark border border-dnd-border-antique hover:border-dnd-gold text-dnd-crimson text-[10px] font-dnd-title font-bold uppercase flex items-center justify-center gap-1 transition cursor-pointer"
+                title="Tirar iniciativa digitalmente"
+              >
+                <Dices className="w-3 h-3 text-dnd-gold" />
+                <span>Digital</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  handleTabletopD20(
+                    INITIATIVE_SOURCE_ID,
+                    'Iniciativa',
+                    'Orden de turno en combate',
+                    `1d20 ${formatModifier(effectiveInitiative)}`,
+                    'check',
+                    effectiveInitiative
+                  )
+                }
+                className="py-1 px-1.5 rounded bg-dnd-parchment-contrast hover:bg-dnd-parchment-dark border border-dnd-border-antique hover:border-dnd-gold text-dnd-ink text-[10px] font-dnd-title font-bold uppercase flex items-center justify-center gap-1 transition cursor-pointer"
+                title="Registrar tirada de iniciativa en mesa"
+              >
+                <span>🎲 Mesa</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Percepción Pasiva */}
@@ -257,6 +372,8 @@ export function CoreStatsView({
           </div>
         </div>
       </div>
+
+      <InlineRollBadge sourceId={INITIATIVE_SOURCE_ID} showTitle />
 
       {/* 2. Puntos de Golpe, Salvaciones de Muerte y Dados de Golpe */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
@@ -341,6 +458,49 @@ export function CoreStatsView({
                   Base: <strong className="text-dnd-ink">{score}</strong>
                 </div>
 
+                {/* Tirada rápida de Prueba de Característica */}
+                {!readOnly && (
+                  <div className="flex items-center justify-center gap-1 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleDigitalD20(
+                          ABILITY_SAVE_SOURCE_ID,
+                          `Prueba de ${abil.name}`,
+                          `Característica (${abil.code})`,
+                          'check',
+                          calculateSkillOrSaveBonus(score, pb, 'none', exhaustion)
+                        )
+                      }
+                      aria-label={`Tirar prueba de ${abil.name} digitalmente`}
+                      title={`Tirar prueba de ${abil.name} (${formatModifier(calculateSkillOrSaveBonus(score, pb, 'none', exhaustion))})`}
+                      className="px-2 py-0.5 rounded bg-dnd-parchment-contrast hover:bg-dnd-parchment border border-dnd-border-antique hover:border-dnd-gold text-[10px] font-dnd-title font-bold text-dnd-crimson flex items-center gap-1 transition cursor-pointer"
+                    >
+                      <Dices className="w-3 h-3 text-dnd-gold" />
+                      <span>Prueba</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const checkMod = calculateSkillOrSaveBonus(score, pb, 'none', exhaustion);
+                        handleTabletopD20(
+                          ABILITY_SAVE_SOURCE_ID,
+                          `Prueba de ${abil.name}`,
+                          `Característica (${abil.code})`,
+                          `1d20 ${formatModifier(checkMod)}`,
+                          'check',
+                          checkMod
+                        );
+                      }}
+                      aria-label={`Registrar prueba de ${abil.name} en mesa`}
+                      title={`Registrar prueba de ${abil.name} en mesa`}
+                      className="px-1.5 py-0.5 rounded bg-dnd-parchment-contrast hover:bg-dnd-parchment border border-dnd-border-antique hover:border-dnd-gold text-[10px] transition cursor-pointer"
+                    >
+                      🎲
+                    </button>
+                  </div>
+                )}
+
                 {/* Tirada de Salvación */}
                 <div
                   className={`pt-1.5 border-t border-dnd-border-antique/80 flex items-center justify-between text-xs px-1 font-dnd-title ${
@@ -354,14 +514,55 @@ export function CoreStatsView({
                     ) : (
                       <span className="text-dnd-border-antique">○</span>
                     )}
-                    TS:
+                    TS: <span className="font-bold">{formatModifier(saveBonus)}</span>
                   </span>
-                  <span className="font-bold">{formatModifier(saveBonus)}</span>
+
+                  {!readOnly && (
+                    <span className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDigitalD20(
+                            ABILITY_SAVE_SOURCE_ID,
+                            `Salvación de ${abil.name}`,
+                            isSaveProf ? `Competente (${abil.code})` : `Base (${abil.code})`,
+                            'save',
+                            saveBonus
+                          )
+                        }
+                        aria-label={`Tirar salvación de ${abil.name} digitalmente`}
+                        title={`Tirar salvación de ${abil.name} (${formatModifier(saveBonus)})`}
+                        className="p-0.5 rounded hover:bg-dnd-parchment-contrast text-dnd-crimson transition cursor-pointer"
+                      >
+                        <Dices className="w-3.5 h-3.5 text-dnd-gold" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleTabletopD20(
+                            ABILITY_SAVE_SOURCE_ID,
+                            `Salvación de ${abil.name}`,
+                            isSaveProf ? `Competente (${abil.code})` : `Base (${abil.code})`,
+                            `TS ${abil.code} ${formatModifier(saveBonus)}`,
+                            'save',
+                            saveBonus
+                          )
+                        }
+                        aria-label={`Registrar salvación de ${abil.name} en mesa`}
+                        title={`Registrar salvación de ${abil.name} en mesa`}
+                        className="text-[11px] leading-none p-0.5 rounded hover:bg-dnd-parchment-contrast transition cursor-pointer"
+                      >
+                        🎲
+                      </button>
+                    </span>
+                  )}
                 </div>
               </div>
             );
           })}
         </div>
+
+        <InlineRollBadge sourceId={ABILITY_SAVE_SOURCE_ID} showTitle />
       </div>
 
       {/* 4. Agotamiento 5.5e y Recursos de Clase */}
@@ -411,9 +612,9 @@ export function CoreStatsView({
 
             if (typeof skillData === 'object' && skillData !== null) {
               proficiency = skillData.proficiency;
-              bonus = skillData.bonus;
+              bonus = (skillData.base_bonus ?? skillData.bonus) - exhaustion * 2;
             } else if (typeof skillData === 'number') {
-              bonus = skillData;
+              bonus = skillData - exhaustion * 2;
               proficiency = 'proficient';
             } else {
               // Calcular derivado si no está en el mapa
@@ -422,11 +623,12 @@ export function CoreStatsView({
 
             const isProf = proficiency === 'proficient';
             const isExpert = proficiency === 'expertise';
+            const skillSubtitle = `${sk.ability}${isExpert ? ' · Pericia' : isProf ? ' · Competente' : ''}`;
 
             return (
               <div
                 key={sk.name}
-                className={`p-2.5 rounded-sm border flex items-center justify-between transition ${
+                className={`p-2.5 rounded-sm border flex items-center justify-between gap-2 transition ${
                   isExpert
                     ? 'bg-dnd-parchment-contrast border-dnd-gold text-dnd-crimson font-bold shadow-sm'
                     : isProf
@@ -434,7 +636,7 @@ export function CoreStatsView({
                     : 'bg-dnd-parchment border-dnd-border-antique/50 text-dnd-ink-muted'
                 }`}
               >
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   {isExpert ? (
                     <Star className="w-3.5 h-3.5 text-dnd-gold fill-dnd-gold shrink-0" />
                   ) : isProf ? (
@@ -444,27 +646,71 @@ export function CoreStatsView({
                   ) : (
                     <span className="w-3.5 h-3.5 rounded-full border border-dnd-border-antique shrink-0" />
                   )}
-                  <span className="text-xs font-dnd-body font-semibold">{sk.name}</span>
-                  <span className="text-xs text-dnd-ink-muted font-dnd-title uppercase">
+                  <span className="text-xs font-dnd-body font-semibold truncate">{sk.name}</span>
+                  <span className="text-xs text-dnd-ink-muted font-dnd-title uppercase shrink-0">
                     ({sk.ability})
                   </span>
                 </div>
 
-                <span
-                  className={`font-dnd-title text-xs font-bold ${
-                    isExpert
-                      ? 'text-dnd-crimson'
-                      : isProf
-                      ? 'text-dnd-ink'
-                      : 'text-dnd-ink-muted'
-                  }`}
-                >
-                  {formatModifier(bonus)}
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span
+                    className={`font-dnd-title text-xs font-bold mr-0.5 ${
+                      isExpert
+                        ? 'text-dnd-crimson'
+                        : isProf
+                        ? 'text-dnd-ink'
+                        : 'text-dnd-ink-muted'
+                    }`}
+                  >
+                    {formatModifier(bonus)}
+                  </span>
+
+                  {!readOnly && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDigitalD20(
+                            SKILLS_SOURCE_ID,
+                            sk.name,
+                            skillSubtitle,
+                            'check',
+                            bonus
+                          )
+                        }
+                        aria-label={`Tirar ${sk.name} digitalmente`}
+                        title={`Tirar ${sk.name} (${formatModifier(bonus)})`}
+                        className="p-1 rounded bg-dnd-parchment-contrast hover:bg-dnd-parchment border border-dnd-border-antique hover:border-dnd-gold text-dnd-crimson transition cursor-pointer"
+                      >
+                        <Dices className="w-3 h-3 text-dnd-gold" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleTabletopD20(
+                            SKILLS_SOURCE_ID,
+                            sk.name,
+                            skillSubtitle,
+                            `1d20 ${formatModifier(bonus)}`,
+                            'check',
+                            bonus
+                          )
+                        }
+                        aria-label={`Registrar ${sk.name} en mesa`}
+                        title={`Registrar tirada de ${sk.name} en mesa`}
+                        className="px-1.5 py-0.5 rounded bg-dnd-parchment-contrast hover:bg-dnd-parchment border border-dnd-border-antique hover:border-dnd-gold text-[11px] leading-tight transition cursor-pointer"
+                      >
+                        🎲
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             );
           })}
         </div>
+
+        <InlineRollBadge sourceId={SKILLS_SOURCE_ID} showTitle />
       </div>
     </div>
   );

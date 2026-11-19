@@ -11,6 +11,11 @@
   --font-cinzel: 'Cinzel', Trajan Pro, Georgia, serif;
   --font-spectral: 'Spectral', 'Crimson Pro', Georgia, serif;
   --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  /* Texto sobre superficies "cuero" (siempre oscuras en TODOS los temas, incluidos los claros).
+     Contraste sobre --dnd-leather-dark: on-leather ~16:1, on-leather-muted ~10:1 (WCAG AAA). */
+  --dnd-on-leather: #F3EDE0;
+  --dnd-on-leather-muted: #CFC6B4;
 }
 
 /* 1. TEMA: PARCHMENT-ROYAL (Pergamino Real 5.5e — Diurno por defecto / alias 'light') */

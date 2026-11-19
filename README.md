@@ -7,6 +7,7 @@ Sitio web privado para campaña de Dungeons & Dragons con wiki integrada desde O
 * 👉 **[PROJECT_SPEC.md](./PROJECT_SPEC.md)**: Arquitectura completa, stack tecnológico, contratos de datos y roadmap.
 * 👉 **[DATABASE_SYNC_GUIDE.md](./docs/DATABASE_SYNC_GUIDE.md)**: Pipeline canónico de datos (Bóveda -> GitHub -> content/wiki/ -> Supabase -> Vercel) y comandos de sincronización.
 * 👉 **[GEMINI.md](./GEMINI.md)**: Reglas obligatorias de desarrollo y licenciamiento para modelos de IA.
+* 👉 **[CLAUDE.md](./CLAUDE.md)**: Entrada para Claude Code (importa `GEMINI.md`; subagentes en `.claude/agents/`).
 * 👉 **[SYSTEM_SPECS.md](./SYSTEM_SPECS.md)**: Especificaciones del sistema del usuario (Arch Linux, KDE Wayland, AUR con `yay`, etc.).
 * 👉 **[CHANGELOG.md](./CHANGELOG.md)**: Registro histórico de cambios y versiones (Keep a Changelog).
 

@@ -170,12 +170,16 @@ export const CAMPAIGN_FULL_CHARACTERS: Record<string, Character> = {
         attuned: false,
         notes: '1d4 perforante (Ligera, Precisión, Arrojadiza 20/60 pies)',
         weapon: {
+          weaponCategory: 'simple',
+          weaponType: 'daga',
           damageDice: '1d4',
           damageType: 'perforante',
           finesse: true,
           light: true,
           ranged: false,
-          thrownRange: '20/60'
+          thrownRange: '20/60',
+          range: '20/60 pies',
+          masteryProperty: 'nick'
         }
       },
       {
@@ -315,14 +319,48 @@ export const CAMPAIGN_FULL_CHARACTERS: Record<string, Character> = {
         attuned: true,
         notes: 'Espada larga rúnica (1d8/1d10). +1d6 eléctrico y +1d6 fuego. TS CON CD 15 o arde (1d4 fuego).',
         weapon: {
+          weaponCategory: 'martial',
+          weaponType: 'espada-larga',
           damageDice: '1d8',
           versatileDice: '1d10',
           damageType: 'cortante',
-          extraDamage: [
-            { dice: '1d6', type: 'eléctrico' },
-            { dice: '1d6', type: 'fuego' }
+          masteryProperty: 'topple',
+          activation: {
+            actionType: 'bonus_action',
+            label: 'Palabra de mando (Rayo y Fuego)',
+            extraDamage: [
+              { dice: '1d6', type: 'eléctrico' },
+              { dice: '1d6', type: 'fuego' }
+            ]
+          },
+          onHitEffects: [
+            {
+              id: 'corte-abrasador',
+              name: 'Corte Abrasador',
+              saveAbility: 'CON',
+              saveDc: 15,
+              recurringDamage: { dice: '1d4', type: 'fuego', timing: 'start_of_turn' },
+              description: 'TS CON CD 15 o arde 1d4 fuego por turno.'
+            },
+            {
+              id: 'resonancia-sonica',
+              name: 'Resonancia Sónica',
+              requiresComboPartnerSlug: 'aerasul-trueno-de-gorthok',
+              saveAbility: 'CON',
+              saveDc: 15,
+              conditionApplied: 'Paralizado',
+              durationText: '1 ronda',
+              description: 'Combo con Aerasúl: TS CON CD 15 o Paralizado 1 ronda.'
+            }
           ],
-          onHitEffect: 'TS CON CD 15 o arde (1d4 fuego por turno). Combo sónico con Aerasúl.'
+          onHitEffect: 'TS CON CD 15 o arde (1d4 fuego por turno). Combo sónico con Aerasúl.',
+          setBonus: {
+            setId: 'tempestad-de-gorthok',
+            name: 'Tempestad de Gorthok',
+            rangeFeet: 60,
+            grantsImmunities: ['relámpago'],
+            description: 'Inmunidad al daño por relámpago'
+          }
         }
       },
       {
@@ -333,13 +371,47 @@ export const CAMPAIGN_FULL_CHARACTERS: Record<string, Character> = {
         equipped: true,
         requires_attunement: true,
         attuned: true,
-        notes: 'Espada larga rúnica (1d8/1d10). +2d6 eléctrico. TS CON CD 15 o herida sangrante (1d4 necrótico).',
+        notes: 'Espada larga rúnica (1d8/1d10). Palabra de mando (Acción adicional): +2d6 eléctrico. TS CON CD 15 o herida sangrante (1d4 necrótico).',
         weapon: {
+          weaponCategory: 'martial',
+          weaponType: 'espada-larga',
           damageDice: '1d8',
           versatileDice: '1d10',
           damageType: 'cortante',
-          extraDamage: [{ dice: '2d6', type: 'eléctrico' }],
-          onHitEffect: 'TS CON CD 15 o herida sangrante (1d4 necrótico por turno). Combo sónico con Rúthaglar.'
+          masteryProperty: 'topple',
+          activation: {
+            actionType: 'bonus_action',
+            label: 'Palabra de mando (Rayo)',
+            extraDamage: [{ dice: '2d6', type: 'eléctrico' }]
+          },
+          onHitEffects: [
+            {
+              id: 'corte-sangrante',
+              name: 'Corte Sangrante',
+              saveAbility: 'CON',
+              saveDc: 15,
+              recurringDamage: { dice: '1d4', type: 'necrótico', timing: 'start_of_turn' },
+              description: 'TS CON CD 15 o herida sangrante 1d4 necrótico por turno.'
+            },
+            {
+              id: 'resonancia-sonica',
+              name: 'Resonancia Sónica',
+              requiresComboPartnerSlug: 'ruthaglar-estruendo-de-gorthok',
+              saveAbility: 'CON',
+              saveDc: 15,
+              conditionApplied: 'Paralizado',
+              durationText: '1 ronda',
+              description: 'Combo con Rúthaglar: TS CON CD 15 o Paralizado 1 ronda.'
+            }
+          ],
+          onHitEffect: 'TS CON CD 15 o herida sangrante (1d4 necrótico por turno). Combo sónico con Rúthaglar.',
+          setBonus: {
+            setId: 'tempestad-de-gorthok',
+            name: 'Tempestad de Gorthok',
+            rangeFeet: 60,
+            grantsImmunities: ['relámpago'],
+            description: 'Inmunidad al daño por relámpago'
+          }
         }
       },
       {
@@ -374,6 +446,21 @@ export const CAMPAIGN_FULL_CHARACTERS: Record<string, Character> = {
         }
       },
       {
+        slug: 'escudo-1',
+        name: 'Escudo +1',
+        category: 'shield',
+        qty: 1,
+        equipped: false,
+        requires_attunement: false,
+        attuned: false,
+        notes: 'Escudo mágico recuperado en el Círculo del Trueno (+3 CA total: base +2, mágico +1). No requiere sintonización.',
+        armor: {
+          armorType: 'shield',
+          baseAc: 2,
+          magicalBonus: 1
+        }
+      },
+      {
         slug: 'amuleto-de-tyr',
         name: 'Amuleto de Tyr',
         category: 'magic_item',
@@ -393,10 +480,14 @@ export const CAMPAIGN_FULL_CHARACTERS: Record<string, Character> = {
         attuned: false,
         notes: '1d8 perforante (Munición, Pesada, Dos manos, alcance 150/600 pies) con 20 flechas.',
         weapon: {
+          weaponCategory: 'martial',
+          weaponType: 'arco-largo',
           damageDice: '1d8',
           damageType: 'perforante',
           ranged: true,
-          twoHanded: true
+          twoHanded: true,
+          range: '150/600 pies',
+          masteryProperty: 'slow'
         }
       }
     ],
@@ -520,6 +611,21 @@ export const CAMPAIGN_FULL_CHARACTERS: Record<string, Character> = {
         }
       },
       {
+        slug: 'armadura-de-pieles',
+        name: 'Armadura de pieles',
+        category: 'armor',
+        qty: 1,
+        equipped: false,
+        requires_attunement: false,
+        attuned: false,
+        notes: 'Guardada en fardo de viaje (12 lb). Armadura media no metálica (CA 12 + DES max 2).',
+        armor: {
+          baseAc: 12,
+          armorType: 'medium',
+          maxDexBonus: 2
+        }
+      },
+      {
         slug: 'marginem-noctis-rayo-de-gorthok',
         name: 'Marginem Noctis, Rayo de Gorthok',
         category: 'weapon',
@@ -527,14 +633,40 @@ export const CAMPAIGN_FULL_CHARACTERS: Record<string, Character> = {
         equipped: true,
         requires_attunement: true,
         attuned: true,
-        notes: 'Cimitarra muy rara (Precisión, Ligera). 1d6 cortante + 2d6 eléctrico. TS CON CD 15 o Paralizado 1d4 turnos.',
+        notes: 'Cimitarra muy rara (Precisión, Ligera). Palabra de mando (Acción adicional): +2d6 eléctrico. TS CON CD 15 o Paralizado 1d4 turnos.',
         weapon: {
+          weaponCategory: 'martial',
+          weaponType: 'cimitarra',
           damageDice: '1d6',
           damageType: 'cortante',
           finesse: true,
           light: true,
-          extraDamage: [{ dice: '2d6', type: 'eléctrico' }],
-          onHitEffect: 'TS CON CD 15 o Paralizado 1d4 turnos.'
+          masteryProperty: 'nick',
+          activation: {
+            actionType: 'bonus_action',
+            label: 'Palabra de mando (Rayo)',
+            extraDamage: [{ dice: '2d6', type: 'eléctrico' }]
+          },
+          onHitEffects: [
+            {
+              id: 'corte-paralizante',
+              name: 'Corte Paralizante',
+              saveAbility: 'CON',
+              saveDc: 15,
+              conditionApplied: 'Paralizado',
+              durationDice: '1d4',
+              durationText: '1d4 turnos',
+              description: 'TS CON CD 15 o Paralizado 1d4 turnos.'
+            }
+          ],
+          onHitEffect: 'TS CON CD 15 o Paralizado 1d4 turnos.',
+          setBonus: {
+            setId: 'tempestad-de-gorthok',
+            name: 'Tempestad de Gorthok',
+            rangeFeet: 60,
+            grantsImmunities: ['relámpago'],
+            description: 'Inmunidad al daño por relámpago'
+          }
         }
       },
       {
@@ -547,9 +679,12 @@ export const CAMPAIGN_FULL_CHARACTERS: Record<string, Character> = {
         attuned: false,
         notes: 'Bastón (1d6/1d8 versátil). Recupera en PG la mitad del daño infligido.',
         weapon: {
+          weaponCategory: 'simple',
+          weaponType: 'baston',
           damageDice: '1d6',
           versatileDice: '1d8',
-          damageType: 'contundente'
+          damageType: 'contundente',
+          masteryProperty: 'topple'
         }
       },
       {
@@ -756,10 +891,15 @@ export const CAMPAIGN_FULL_CHARACTERS: Record<string, Character> = {
         attuned: false,
         notes: '1d4 perforante (Ligera, Precisión, Arrojadiza a 20/60 pies)',
         weapon: {
+          weaponCategory: 'simple',
+          weaponType: 'daga',
           damageDice: '1d4',
           damageType: 'perforante',
           finesse: true,
-          light: true
+          light: true,
+          thrownRange: '20/60',
+          range: '20/60 pies',
+          masteryProperty: 'nick'
         }
       },
       {
@@ -915,13 +1055,39 @@ export const CAMPAIGN_FULL_CHARACTERS: Record<string, Character> = {
         equipped: true,
         requires_attunement: true,
         attuned: true,
-        notes: 'Estoque rúnico (1d8 perforante, Precisión). +2d6 daño eléctrico. TS CON CD 15 o Paralizado 1d4 turnos.',
+        notes: 'Estoque rúnico (1d8 perforante, Precisión). Palabra de mando (Acción adicional): +2d6 eléctrico. TS CON CD 15 o Paralizado 1d4 turnos.',
         weapon: {
+          weaponCategory: 'martial',
+          weaponType: 'estoque',
           damageDice: '1d8',
           damageType: 'perforante',
           finesse: true,
-          extraDamage: [{ dice: '2d6', type: 'eléctrico' }],
-          onHitEffect: 'TS CON CD 15 o Paralizado 1d4 turnos. Inmunidad a relámpago cerca de otra arma de Gorthok.'
+          masteryProperty: 'vex',
+          activation: {
+            actionType: 'bonus_action',
+            label: 'Palabra de mando (Rayo)',
+            extraDamage: [{ dice: '2d6', type: 'eléctrico' }]
+          },
+          onHitEffects: [
+            {
+              id: 'estocada-paralizante',
+              name: 'Estocada Paralizante',
+              saveAbility: 'CON',
+              saveDc: 15,
+              conditionApplied: 'Paralizado',
+              durationDice: '1d4',
+              durationText: '1d4 turnos',
+              description: 'TS CON CD 15 o Paralizado 1d4 turnos.'
+            }
+          ],
+          onHitEffect: 'TS CON CD 15 o Paralizado 1d4 turnos. Inmunidad a relámpago cerca de otra arma de Gorthok.',
+          setBonus: {
+            setId: 'tempestad-de-gorthok',
+            name: 'Tempestad de Gorthok',
+            rangeFeet: 60,
+            grantsImmunities: ['relámpago'],
+            description: 'Inmunidad al daño por relámpago'
+          }
         }
       },
       {
@@ -955,6 +1121,20 @@ export const CAMPAIGN_FULL_CHARACTERS: Record<string, Character> = {
         notes: '+2 a la CA (+4 contra proyectiles) e intercepción de flechas (en reserva de sintonización).'
       },
       {
+        slug: 'armadura-de-cuero-reforzada-con-piel-de-manticora',
+        name: 'Armadura de cuero reforzada con piel de mantícora',
+        category: 'armor',
+        qty: 1,
+        equipped: true,
+        requires_attunement: false,
+        attuned: false,
+        notes: 'Armadura ágil de cuero reforzada con la dura piel y escamas de la mantícora (CA 12 + DES = 14).',
+        armor: {
+          armorType: 'light',
+          baseAc: 12
+        }
+      },
+      {
         slug: 'daga',
         name: 'Daga',
         category: 'weapon',
@@ -962,7 +1142,18 @@ export const CAMPAIGN_FULL_CHARACTERS: Record<string, Character> = {
         equipped: true,
         requires_attunement: false,
         attuned: false,
-        notes: '1d4 perforante (Ligera, Precisión, Arrojadiza a 20/60 pies)'
+        notes: '1d4 perforante (Ligera, Precisión, Arrojadiza a 20/60 pies)',
+        weapon: {
+          weaponCategory: 'simple',
+          weaponType: 'daga',
+          damageDice: '1d4',
+          damageType: 'perforante',
+          finesse: true,
+          light: true,
+          thrownRange: '20/60',
+          range: '20/60 pies',
+          masteryProperty: 'nick'
+        }
       },
       {
         slug: 'arco-corto',
@@ -972,7 +1163,17 @@ export const CAMPAIGN_FULL_CHARACTERS: Record<string, Character> = {
         equipped: false,
         requires_attunement: false,
         attuned: false,
-        notes: '1d6 perforante con 29 flechas en aljaba.'
+        notes: '1d6 perforante con 29 flechas en aljaba.',
+        weapon: {
+          weaponCategory: 'simple',
+          weaponType: 'arco-corto',
+          damageDice: '1d6',
+          damageType: 'perforante',
+          ranged: true,
+          twoHanded: true,
+          range: '80/320 pies',
+          masteryProperty: 'vex'
+        }
       },
       {
         slug: 'guantes-de-ladron',

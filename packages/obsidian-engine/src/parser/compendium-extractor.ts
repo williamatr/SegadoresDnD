@@ -1,3 +1,4 @@
+import { enrichWeaponMetadataWithBase } from '@segadores/dnd-core';
 import type {
   ItemCategory,
   ItemEntry,
@@ -6,11 +7,67 @@ import type {
 } from '../types/compendium.ts';
 import { parseFrontmatter } from './frontmatter.ts';
 import { slugifyWikilink } from './wikilinks.ts';
+import { parseGearCallout } from './gear-parser.ts';
 
 function cleanWikilinksInText(text: string): string {
   return text.replace(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]/g, (_, target, alias) => {
     return alias ? alias.trim() : target.trim();
   });
+}
+
+/**
+ * Determina si una nota corresponde a un índice, catálogo o tabla de contenidos
+ * que debe excluirse del compendio de objetos y hechizos jugables.
+ */
+export function isIndexNote(
+  parsed: { metadata?: Record<string, any>; tags?: string[]; title?: string },
+  sourcePath?: string
+): boolean {
+  // 1. Tags explícitos de índice (ej. 'indice', 'índice', 'index', 'dnd/indice')
+  const tags = parsed.tags || [];
+  const hasIndexTag = tags.some(tag => {
+    const clean = String(tag)
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    return clean === 'indice' || clean === 'index' || clean.includes('indice') || clean.includes('index');
+  });
+  if (hasIndexTag) return true;
+
+  // 2. Metadatos en frontmatter: tipo: 'Indice' o type: 'index'
+  const meta = parsed.metadata || {};
+  const rawTipo = String(meta.tipo || meta.type || meta.categoria || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (rawTipo === 'indice' || rawTipo === 'index' || rawTipo.includes('indice') || rawTipo.includes('index')) {
+    return true;
+  }
+
+  // 3. Nombre del archivo (ej. 00_Indice_Objetos_Magicos.md)
+  if (sourcePath) {
+    const fileName = sourcePath.split(/[/\\]/).pop() || '';
+    const cleanFileName = fileName
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    if (cleanFileName.startsWith('00_') || cleanFileName.includes('indice') || cleanFileName.includes('index')) {
+      return true;
+    }
+  }
+
+  // 4. Título que comience con Índice / Indice
+  const title = String(parsed.title || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (title.startsWith('indice') || title.startsWith('00_indice')) {
+    return true;
+  }
+
+  return false;
 }
 
 function normalizeArray(value: any): string[] {
@@ -67,9 +124,13 @@ export function parseSpellComponents(rawComponents: any): SpellComponentsInfo {
 
 /**
  * Parsea una nota de conjuro desde su contenido Markdown (soporta tanto formato frontmatter como formato inline).
+ * Retorna null si la nota corresponde a un índice o catálogo que no debe ser listado como conjuro.
  */
-export function parseSpellNote(rawContent: string, sourcePath?: string): SpellEntry {
+export function parseSpellNote(rawContent: string, sourcePath?: string): SpellEntry | null {
   const parsed = parseFrontmatter(rawContent);
+  if (isIndexNote({ metadata: parsed.metadata, tags: parsed.tags, title: parsed.title }, sourcePath)) {
+    return null;
+  }
   const meta = parsed.metadata as Record<string, any>;
   const content = parsed.content;
 
@@ -168,17 +229,19 @@ export function parseSpellNote(rawContent: string, sourcePath?: string): SpellEn
 
   const descSectionMatch = content.match(/##\s+Descripci[oó]n\r?\n([\s\S]*?)(?=(?:\r?\n##|\r?\n\*\*A niveles superiores|\s*$))/i);
   if (descSectionMatch) {
-    description = descSectionMatch[1].trim();
+    description = stripGearCalloutBlocks(descSectionMatch[1]);
   } else {
     // Si no tiene "## Descripción", extraer lo que está después de la lista de metadatos o callouts
     const cleanBody = content.replace(/^(?:#[^\n]*|\*[^\n]*|-\s+\*\*[^\n]*)\r?\n/gm, '').trim();
-    description = cleanBody;
+    description = stripGearCalloutBlocks(cleanBody);
   }
 
   const higherMatch = content.match(/\*\*A niveles superiores:\*\*\s*([\s\S]*?)$/i);
   if (higherMatch) {
-    higherLevels = higherMatch[1].trim();
+    higherLevels = stripGearCalloutBlocks(higherMatch[1]);
   }
+
+  const gearData = parseGearCallout(rawContent);
 
   return {
     slug,
@@ -197,7 +260,8 @@ export function parseSpellNote(rawContent: string, sourcePath?: string): SpellEn
     higherLevels,
     sourcePath,
     visibility: parsed.visibility,
-    tags: parsed.tags
+    tags: parsed.tags,
+    ...(gearData?.spell ? { gearSpell: gearData.spell } : {})
   };
 }
 
@@ -215,12 +279,23 @@ function deduceItemCategory(text: string): ItemCategory {
   return 'general';
 }
 
+export function stripGearCalloutBlocks(text: string): string {
+  return text.replace(/(?:\r?\n)*>\s*\[!gear\][+-]?[^\n]*(?:\r?\n>[^\n]*)*/gi, '').trim();
+}
+
 /**
  * Parsea una nota de objeto (normal o mágico) en un objeto ItemEntry estructurado.
+ * Prioriza los datos deterministas de callouts `> [!gear]-` cuando existen y mantiene
+ * fallback retrocompatible con subtítulos, tags y catálogo base SRD.
+ * Retorna null si la nota corresponde a un índice o catálogo que no debe ser listado como objeto jugable.
  */
-export function parseItemNote(rawContent: string, sourcePath?: string): ItemEntry {
+export function parseItemNote(rawContent: string, sourcePath?: string): ItemEntry | null {
   const parsed = parseFrontmatter(rawContent);
+  if (isIndexNote({ metadata: parsed.metadata, tags: parsed.tags, title: parsed.title }, sourcePath)) {
+    return null;
+  }
   const content = parsed.content;
+  const gearData = parseGearCallout(rawContent);
 
   const title = parsed.title || 'Objeto Sin Nombre';
   const slug = slugifyWikilink(title);
@@ -229,7 +304,7 @@ export function parseItemNote(rawContent: string, sourcePath?: string): ItemEntr
   const subtitleMatch = content.match(/^\*([^*]+)\*/m);
   const subtitle = subtitleMatch ? subtitleMatch[1].trim() : '';
 
-  const category = deduceItemCategory(subtitle || title);
+  const category = gearData?.category ?? deduceItemCategory(subtitle || title);
 
   let rarity: string | undefined;
   const rarityMatch = subtitle.match(/\b(com[uú]n|poco com[uú]n|rara|muy rara|legendaria|artefacto)\b/i);
@@ -237,9 +312,14 @@ export function parseItemNote(rawContent: string, sourcePath?: string): ItemEntr
     rarity = rarityMatch[1].toLowerCase();
   }
 
+  const metaSint = String((parsed.metadata as Record<string, unknown>)?.sintonizacion ?? '').toLowerCase();
   const requiresAttunement =
-    /requiere\s+(?:sintonizaci[oó]n|sincronizaci[oó]n)/i.test(content) ||
-    /attunement/i.test(content);
+    gearData?.requiresAttunement ??
+    (/requiere\s+(?:sintonizaci[oó]n|sincronizaci[oó]n)/i.test(content) ||
+      /attunement/i.test(content) ||
+      metaSint === 'sí' ||
+      metaSint === 'si' ||
+      metaSint === 'true');
 
   let attunementDetails: string | undefined;
   const attuneMatch = content.match(/\((requiere\s+[^)]+)\)/i);
@@ -254,14 +334,49 @@ export function parseItemNote(rawContent: string, sourcePath?: string): ItemEntr
     properties.push(...propsMatch[1].split(',').map(p => p.trim()).filter(Boolean));
   }
 
-  // Descripción
+  // Cargas y reglas dinámicas (priorizando [!gear]-)
+  let charges: number | undefined = gearData?.charges;
+  let maxCharges: number | undefined = gearData?.maxCharges;
+  let rechargeRule: string | undefined = gearData?.rechargeRule;
+  let riskOnEmpty: string | undefined = gearData?.riskOnEmpty;
+
+  if (charges === undefined) {
+    const chargesMatch = content.match(/(\d+)\s+cargas/i);
+    if (chargesMatch) {
+      const num = parseInt(chargesMatch[1], 10);
+      charges = num;
+      maxCharges = num;
+    }
+  }
+
+  if (!rechargeRule) {
+    const rechargeMatch = content.match(/(?:recupera|recarga)\s+([^\n.]+cargas?[^\n.]*)/i);
+    if (rechargeMatch) {
+      rechargeRule = rechargeMatch[0].trim();
+    }
+  }
+
+  if (!riskOnEmpty) {
+    const riskMatch = content.match(/(?:si gastas la [úu]ltima carga|al gastar la [úu]ltima carga)[^\n.]*/i);
+    if (riskMatch) {
+      riskOnEmpty = riskMatch[0].trim();
+    }
+  }
+
+  // Descripción limpia (sin bloques técnicos [!gear])
   let description = '';
   const descMatch = content.match(/##\s+Descripci[oó]n\r?\n([\s\S]*?)(?=(?:\r?\n##|\s*$))/i);
   if (descMatch) {
-    description = descMatch[1].trim();
+    description = stripGearCalloutBlocks(descMatch[1]);
   } else {
-    description = content.replace(/^(?:#[^\n]*|\*[^\n]*)\r?\n/gm, '').trim();
+    description = stripGearCalloutBlocks(content.replace(/^(?:#[^\n]*|\*[^\n]*)\r?\n/gm, ''));
   }
+
+  // Metadatos de combate (arma / armadura)
+  const resolvedWeapon =
+    gearData?.weapon ??
+    (category === 'weapon' ? enrichWeaponMetadataWithBase(undefined, `${subtitle} ${title}`) : undefined);
+  const resolvedArmor = gearData?.armor;
 
   return {
     slug,
@@ -271,6 +386,13 @@ export function parseItemNote(rawContent: string, sourcePath?: string): ItemEntr
     requiresAttunement,
     attunementDetails,
     properties: properties.length > 0 ? properties : undefined,
+    charges,
+    maxCharges,
+    rechargeRule,
+    riskOnEmpty,
+    ...(resolvedWeapon ? { weapon: resolvedWeapon } : {}),
+    ...(resolvedArmor ? { armor: resolvedArmor } : {}),
+    ...(gearData ? { gearData } : {}),
     description,
     sourcePath,
     visibility: parsed.visibility,
@@ -331,10 +453,12 @@ export async function loadCompendium(
   let targetWikiSpells = path.join(wikiDir, 'DnD wiki', 'lista_de_hechizos_y_habilidades', 'Hechizos');
   let targetWikiItemsMag = path.join(wikiDir, 'DnD wiki', 'Objetos Mágicos');
   let targetWikiItemsNorm = path.join(wikiDir, 'DnD wiki', 'Objetos Normales');
+  let targetWikiItemsPoc = path.join(wikiDir, 'DnD wiki', 'Pociones');
 
   let spellFiles = await readAllMarkdownFiles(targetWikiSpells);
   let itemMagFiles = await readAllMarkdownFiles(targetWikiItemsMag);
   let itemNormFiles = await readAllMarkdownFiles(targetWikiItemsNorm);
+  let itemPocFiles = await readAllMarkdownFiles(targetWikiItemsPoc);
 
   if (spellFiles.length === 0 && fallbackDir) {
     useFallback = true;
@@ -343,10 +467,16 @@ export async function loadCompendium(
     spellFiles = await readAllMarkdownFiles(fallbackSpells);
     itemMagFiles = await readAllMarkdownFiles(fallbackItems);
     itemNormFiles = [];
+    itemPocFiles = [];
   }
 
-  const spells = spellFiles.map(f => parseSpellNote(f.content, f.fullPath));
-  const items = [...itemMagFiles, ...itemNormFiles].map(f => parseItemNote(f.content, f.fullPath));
+  const spells = spellFiles
+    .map(f => parseSpellNote(f.content, f.fullPath))
+    .filter((s): s is SpellEntry => s !== null);
+
+  const items = [...itemMagFiles, ...itemNormFiles, ...itemPocFiles]
+    .map(f => parseItemNote(f.content, f.fullPath))
+    .filter((i): i is ItemEntry => i !== null);
 
   return {
     spells,

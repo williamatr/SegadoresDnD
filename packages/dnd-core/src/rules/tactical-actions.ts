@@ -177,26 +177,60 @@ export function getTacticalActions(
     });
   }
 
-  // Armas mágicas con acción adicional (Marginem Noctis u otras)
+  // Paladín: Imposición de Manos (5.5e: Acción Adicional)
+  if (classesNorm.includes('paladin')) {
+    const lohResource = resources.find(r => r.id === 'lay_on_hands');
+    const isAvailable = !isBonusBlocked && (!lohResource || lohResource.used < lohResource.max);
+    bonusActions.push({
+      id: 'paladin-lay-on-hands-ba',
+      name: 'Imposición de Manos (5.5e)',
+      description: 'Toca a una criatura para curar PG de tu reserva o gasta 5 PG para neutralizar veneno (Acción Adicional en 5.5e).',
+      source: 'Paladín (5.5e)',
+      actionType: 'bonus_action',
+      cost: 'Reserva PG',
+      available: isAvailable,
+      highlightVariant: 'gold'
+    });
+  }
+
+  // Armas mágicas con activación por acción adicional (ej. Palabra de mando de armas de Gorthok)
   for (const item of inventory) {
-    if (item.equipped && item.attuned) {
-      const normSlug = normalizeText(item.slug);
-      const normNotes = normalizeText(item.notes || '');
-      if (
-        normSlug.includes('marginem-noctis') ||
+    const canUseMagic = item.equipped && (!item.requires_attunement || item.attuned);
+    if (!canUseMagic) continue;
+
+    const activation = item.weapon?.activation;
+    const normSlug = normalizeText(item.slug);
+    const normNotes = normalizeText(item.notes || '');
+
+    if (activation?.actionType === 'bonus_action') {
+      const extraDesc =
+        activation.extraDamage && activation.extraDamage.length > 0
+          ? ` Añade ${activation.extraDamage.map(e => `+${e.dice} ${e.type}`).join(' y ')}.`
+          : '';
+      bonusActions.push({
+        id: `item-bonus-${item.slug}`,
+        name: `Activar ${item.name}`,
+        description: `${activation.label}.${extraDesc}`,
+        source: item.name,
+        actionType: 'bonus_action',
+        available: !isBonusBlocked,
+        highlightVariant: 'gold'
+      });
+    } else if (
+      item.attuned &&
+      (normSlug.includes('marginem-noctis') ||
         normNotes.includes('encender') ||
-        normNotes.includes('activar como acción adicional')
-      ) {
-        bonusActions.push({
-          id: `item-bonus-${item.slug}`,
-          name: `Encender ${item.name}`,
-          description: item.notes?.split('.')[0] || 'Activa daño elemental o efecto de impacto.',
-          source: item.name,
-          actionType: 'bonus_action',
-          available: !isBonusBlocked,
-          highlightVariant: 'gold'
-        });
-      }
+        normNotes.includes('activar como accion adicional'))
+    ) {
+      bonusActions.push({
+        id: `item-bonus-${item.slug}`,
+        name: `Encender ${item.name}`,
+        description: item.notes?.split('.')[0] || 'Activa daño elemental o efecto de impacto.',
+        source: item.name,
+        actionType: 'bonus_action',
+        available: !isBonusBlocked,
+        highlightVariant: 'gold'
+      });
     }
   }
 
@@ -263,6 +297,133 @@ export function getTacticalActions(
       source: 'Monje',
       actionType: 'reaction',
       available: !isReactionBlocked,
+      highlightVariant: 'gold'
+    });
+  }
+
+  // --- ACCIONES PRINCIPALES (MAIN ACTIONS) ---
+
+  // Atacar con arma o desarmado
+  const hasExtraAttack = character.level >= 5 && (
+    isFighter || isMonk || classesNorm.includes('paladin') || classesNorm.includes('barbaro') || classesNorm.includes('explorador')
+  );
+  actions.push({
+    id: 'universal-action-attack',
+    name: 'Atacar',
+    description: hasExtraAttack
+      ? 'Realiza 2 ataques con armas equipadas o desarmado (Ataque Adicional).'
+      : 'Realiza 1 ataque con arma equipada o desarmado.',
+    source: 'Regla Básica',
+    actionType: 'action',
+    available: !isActionBlocked,
+    highlightVariant: 'crimson'
+  });
+
+  // Lanzar un Conjuro
+  if ((character.prepared_spells && character.prepared_spells.length > 0) || (character.known_spells && character.known_spells.length > 0)) {
+    actions.push({
+      id: 'universal-action-cast-spell',
+      name: 'Lanzar un Conjuro',
+      description: 'Lanza un conjuro preparado o truco con tiempo de lanzamiento de 1 acción.',
+      source: 'Regla Básica',
+      actionType: 'action',
+      available: !isActionBlocked,
+      highlightVariant: 'gold'
+    });
+  }
+
+  // Destrabarse
+  actions.push({
+    id: 'universal-action-disengage',
+    name: 'Destrabarse (Disengage)',
+    description: 'Tu movimiento no provoca ataques de oportunidad durante el resto del turno.',
+    source: 'Regla Básica',
+    actionType: 'action',
+    available: !isActionBlocked,
+    highlightVariant: 'default'
+  });
+
+  // Correr
+  actions.push({
+    id: 'universal-action-dash',
+    name: 'Correr (Dash)',
+    description: 'Ganas movimiento adicional igual a tu velocidad para el turno actual.',
+    source: 'Regla Básica',
+    actionType: 'action',
+    available: !isActionBlocked,
+    highlightVariant: 'default'
+  });
+
+  // Esquivar
+  actions.push({
+    id: 'universal-action-dodge',
+    name: 'Esquivar (Dodge)',
+    description: 'Ataques contra ti tienen desventaja y tus salvaciones de Destreza tienen ventaja.',
+    source: 'Regla Básica',
+    actionType: 'action',
+    available: !isActionBlocked,
+    highlightVariant: 'default'
+  });
+
+  // Ayudar
+  actions.push({
+    id: 'universal-action-help',
+    name: 'Ayudar (Help)',
+    description: 'Concede ventaja al próximo ataque o prueba de habilidad de un aliado cercano.',
+    source: 'Regla Básica',
+    actionType: 'action',
+    available: !isActionBlocked,
+    highlightVariant: 'default'
+  });
+
+  // Ocultarse
+  actions.push({
+    id: 'universal-action-hide',
+    name: 'Ocultarse (Hide)',
+    description: 'Prueba de Sigilo para intentar volverte oculto y ganar ventaja en tu siguiente ataque.',
+    source: 'Regla Básica',
+    actionType: 'action',
+    available: !isActionBlocked,
+    highlightVariant: 'default'
+  });
+
+  // Preparar Acción
+  actions.push({
+    id: 'universal-action-ready',
+    name: 'Preparar Acción (Ready)',
+    description: 'Eliges una acción y un desencadenante perceptible para activarla con tu reacción.',
+    source: 'Regla Básica',
+    actionType: 'action',
+    available: !isActionBlocked,
+    highlightVariant: 'default'
+  });
+
+  // Paladín: Imposición de Manos
+  if (classesNorm.includes('paladin')) {
+    const lohResource = resources.find(r => r.id === 'lay_on_hands');
+    const isAvailable = !isActionBlocked && (!lohResource || lohResource.used < lohResource.max);
+    actions.push({
+      id: 'paladin-lay-on-hands',
+      name: 'Imposición de Manos',
+      description: 'Toca a una criatura para curar PG de tu reserva o neutralizar un veneno / enfermedad.',
+      source: 'Paladín',
+      actionType: 'action',
+      cost: 'Reserva PG',
+      available: isAvailable,
+      highlightVariant: 'gold'
+    });
+  }
+
+  // Artificiero: Fabricar Elixir Experimental
+  if (isArtificer) {
+    actions.push({
+      id: 'artificer-elixir',
+      name: 'Fabricar Elixir Experimental',
+      description: 'Gasta una ranura de conjuro de Nv. 1+ para crear un elixir alquímico en un matraz.',
+      source: 'Artificiero (Alquimista)',
+      actionType: 'action',
+      cost: '1 Ranura',
+      available: !isActionBlocked,
       highlightVariant: 'gold'
     });
   }

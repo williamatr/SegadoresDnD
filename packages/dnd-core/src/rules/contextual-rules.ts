@@ -1,5 +1,9 @@
 import type { Character } from '../types/character.ts';
 import { calculateAbilityModifier } from './abilities.ts';
+import {
+  resolveCharacterWeaponProficienciesSummary,
+  resolveWeaponProficiency
+} from './proficiencies.ts';
 
 export interface ContextualRule {
   id: string;
@@ -219,6 +223,54 @@ export function getContextualRules(character: Character): ContextualRule[] {
       });
     }
   }
+
+  // --- 3. Auditoría de Competencias con Armas y Estado de Sintonización ---
+  const profSummary = resolveCharacterWeaponProficienciesSummary(character);
+  const equippedWeapons = inventory.filter(i => i.equipped && (i.category === 'weapon' || i.weapon !== undefined));
+  const nonProficientWeapons = equippedWeapons.filter(w => !resolveWeaponProficiency(character, w).isProficient);
+  const unattunedMagicWeapons = equippedWeapons.filter(w => w.requires_attunement && !w.attuned);
+
+  const grantedCategories: string[] = [];
+  if (profSummary.hasAllSimple) grantedCategories.push('Armas simples');
+  if (profSummary.hasAllMartial) grantedCategories.push('Todas las armas marciales');
+  else {
+    if (profSummary.hasMartialFinesseOrLight) grantedCategories.push('Marciales Sutiles o Ligeras');
+    else if (profSummary.hasMartialLight) grantedCategories.push('Marciales Ligeras');
+  }
+  if (profSummary.hasFirearms) grantedCategories.push('Armas de fuego');
+  if (profSummary.specificWeapons.length > 0) {
+    grantedCategories.push(`Específicas (${profSummary.specificWeapons.join(', ')})`);
+  }
+
+  const warningParts: string[] = [];
+  if (nonProficientWeapons.length > 0) {
+    warningParts.push(
+      `⚠️ Sin competencia equipada: ${nonProficientWeapons.map(w => w.name).join(', ')} (no suma +${character.proficiency_bonus || 2} PB al ataque).`
+    );
+  }
+  if (unattunedMagicWeapons.length > 0) {
+    warningParts.push(
+      `🔒 Sin sintonizar: ${unattunedMagicWeapons.map(w => w.name).join(', ')} (solo aplica daño base físico sin propiedades mágicas).`
+    );
+  }
+
+  const sourcesStr = profSummary.sources.length > 0 ? ` Fuentes: ${profSummary.sources.join(' · ')}.` : '';
+  const alertsStr = warningParts.length > 0 ? ` ${warningParts.join(' ')}` : '';
+
+  rules.push({
+    id: 'weapon-proficiencies-audit',
+    title: 'Competencias con Armas y Estado de Equipo',
+    description: `Dominas: ${grantedCategories.join(', ') || 'Ataques básicos'}.${sourcesStr}${alertsStr}`,
+    category: 'class',
+    iconType: 'swords',
+    badge:
+      nonProficientWeapons.length > 0 || unattunedMagicWeapons.length > 0
+        ? 'Aviso de Equipo'
+        : profSummary.hasAllMartial
+          ? 'Marcial Completo'
+          : 'Competencias',
+    colorVariant: nonProficientWeapons.length > 0 || unattunedMagicWeapons.length > 0 ? 'crimson' : 'gold'
+  });
 
   return rules;
 }

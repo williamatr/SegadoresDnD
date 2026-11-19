@@ -8,6 +8,7 @@ import {
   ListTodo,
   Lock,
   FileText,
+  Settings,
   ChevronDown
 } from 'lucide-react';
 import type { CalloutBlock, CalloutType } from '../types/callouts.ts';
@@ -71,6 +72,12 @@ const CALLOUT_THEMES: Record<string, CalloutTheme> = {
     bg: 'bg-dnd-parchment text-dnd-ink rounded-lg shadow-sm',
     headerText: 'text-dnd-crimson font-dnd-title font-bold tracking-wide',
     icon: FileText
+  },
+  gear: {
+    border: 'border border-dnd-border-antique/80',
+    bg: 'bg-dnd-parchment-dark text-dnd-ink rounded-lg shadow-sm',
+    headerText: 'text-dnd-ink-muted font-dnd-title font-bold tracking-wide',
+    icon: Settings
   }
 };
 

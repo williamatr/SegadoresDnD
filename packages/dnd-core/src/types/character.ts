@@ -1,5 +1,6 @@
 import type { ActiveEffect } from './effects.ts';
 import type { SpellSlotPool } from './spells.ts';
+import type { WeaponMasteryPropertyId } from '../rules/weapon-mastery.ts';
 
 export type AbilityKey = 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
 export type AbilityCodeEs = 'FUE' | 'DES' | 'CON' | 'INT' | 'SAB' | 'CAR';
@@ -46,11 +47,78 @@ export interface ClassResource {
   used: number;
   recharge: RestRechargeType;
   notes?: string;
+  description?: string;
 }
 
 export type InventoryCategory = 'weapon' | 'armor' | 'shield' | 'magic_item' | 'gear' | 'consumable' | 'general';
 
+export type WeaponCategory = 'simple' | 'martial' | 'firearm' | 'unarmed';
+
+export type FightingStyleId =
+  | 'archery'
+  | 'defense'
+  | 'dueling'
+  | 'great_weapon_fighting'
+  | 'two_weapon_fighting'
+  | 'thrown_weapon_fighting';
+
+export interface WeaponExtraDamageComponent {
+  dice: string;
+  type: string;
+}
+
+export interface WeaponActivationSpec {
+  actionType: 'bonus_action' | 'action' | 'free';
+  label: string;
+  extraDamage?: WeaponExtraDamageComponent[];
+  unlocksOnHitIds?: string[];
+}
+
+export interface WeaponConditionalDamageSpec {
+  id: string;
+  label: string;
+  conditionText: string;
+  dice: string;
+  type: string;
+}
+
+export interface WeaponOnHitEffectSpec {
+  id: string;
+  name: string;
+  requiresActivation?: boolean;
+  saveAbility?: AbilityCodeEs;
+  saveDc?: number;
+  conditionApplied?: string;
+  durationDice?: string;
+  durationText?: string;
+  recurringDamage?: {
+    dice: string;
+    type: string;
+    timing?: 'start_of_turn' | 'end_of_turn';
+  };
+  requiresComboPartnerSlug?: string;
+  description: string;
+}
+
+export interface WeaponSetBonusSpec {
+  setId: string;
+  name: string;
+  rangeFeet?: number;
+  grantsImmunities?: string[];
+  description?: string;
+}
+
+export interface WeaponTacticalState {
+  grip?: 'one_handed' | 'two_handed';
+  abilityChoice?: 'str' | 'dex';
+  magicActive?: boolean;
+  activeConditionalIds?: string[];
+}
+
 export interface WeaponMetadata {
+  weaponCategory?: WeaponCategory; // ej. 'simple', 'martial'
+  weaponType?: string; // ej. 'espada-larga', 'estoque', 'cimitarra', 'daga'
+  masteryProperty?: WeaponMasteryPropertyId;
   damageDice: string; // ej. '1d8'
   damageType: string; // ej. 'cortante', 'perforante', 'contundente'
   versatileDice?: string; // ej. '1d10'
@@ -60,9 +128,14 @@ export interface WeaponMetadata {
   heavy?: boolean;
   twoHanded?: boolean;
   thrownRange?: string;
+  range?: string; // ej. '80/320 pies'
   magicalBonus?: number; // ej. +1, +2
-  extraDamage?: Array<{ dice: string; type: string }>; // ej. [{ dice: '2d6', type: 'eléctrico' }]
+  extraDamage?: WeaponExtraDamageComponent[]; // ej. [{ dice: '2d6', type: 'eléctrico' }] (pasivo siempre activo)
+  activation?: WeaponActivationSpec; // ej. Palabra de mando (Acción adicional)
+  conditionalDamage?: WeaponConditionalDamageSpec[]; // ej. +3d6 cortante contra Dragones
   onHitEffect?: string;
+  onHitEffects?: WeaponOnHitEffectSpec[];
+  setBonus?: WeaponSetBonusSpec;
 }
 
 export interface ArmorMetadata {
@@ -85,6 +158,13 @@ export interface InventoryItem {
   notes?: string;
   weapon?: WeaponMetadata;
   armor?: ArmorMetadata;
+  tacticalState?: WeaponTacticalState;
+  // Capacidades dinámicas de cargas y consumibles:
+  charges?: number;
+  maxCharges?: number;
+  rechargeRule?: string; // ej. "Recupera 1d6+1 cargas cada día al amanecer"
+  riskOnEmpty?: string;  // ej. "Si gastas la última carga tira 1d20: con un 1 se destruye"
+  tags?: string[];
 }
 
 export interface CurrencyPurse {
@@ -139,6 +219,8 @@ export interface Character {
   saving_throws_prof: AbilityCodeEs[];
   skills: SkillsMap;
   multiclass: MulticlassEntry[];
+  weapon_proficiencies?: string[];
+  fighting_styles?: FightingStyleId[];
   spell_slots: SpellSlotPool;
   prepared_spells: string[];
   known_spells: string[];
